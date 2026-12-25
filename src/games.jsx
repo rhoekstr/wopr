@@ -3307,6 +3307,15 @@ function Menu({ onSelect }) {
       <div style={{ marginTop: "48px", fontSize: "10px", color: "#777", letterSpacing: "0.25em" }}>
         VS CPU · VS HUMAN · CPU VS CPU
       </div>
+
+      <a href="https://awrylabs.com/wopr/privacy/" target="_blank" rel="noopener noreferrer" style={{
+        marginTop: "12px", padding: "8px 12px",
+        fontSize: "11px", letterSpacing: "0.15em", color: "#999",
+        textDecoration: "none", transition: "color 0.15s",
+      }}
+      onMouseEnter={e => { e.currentTarget.style.color = "#fff"; }}
+      onMouseLeave={e => { e.currentTarget.style.color = "#999"; }}
+      >PRIVACY <span style={{ fontSize: 9 }}>↗</span></a>
     </div>
   );
 }
