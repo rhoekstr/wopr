@@ -206,7 +206,11 @@ The most mechanically rich game. WarGames-themed CRT-green aesthetic. Models the
 - **Flights** follow great circles lifted off the surface, with a ground shadow. Most cross the Arctic, as real ones would.
 - **Camera**: flies to your own country to pick a launcher, across to the enemy to pick a target, and to a view over the pole (both countries visible) for intercepts and strikes. USA / GLOBE / USSR buttons override it. Drag turns it, pinch or wheel zooms.
 - **Taps** pick the nearest eligible marker within 18px (mouse) or 28px (touch), so crowded cities stay usable.
-- **Strikes** play for about 4–7 seconds: trail and warhead, interceptors climbing to meet it, then a burst in the air or two shockwaves along the ground. The look comes from the WOPR animation on awrylabs.com. SKIP jumps to the result.
+- **Strikes** play for about 4–8 seconds, longest when bombers or subs are involved. SKIP jumps to the result. The look started from the WOPR animation on awrylabs.com.
+  - **Missiles**: trail and warhead, interceptors climbing to meet it, then a burst in the air or two shockwaves along the ground.
+  - **Bombers** fly the whole way as aircraft. Over the last fifth of the run, guns near the target put up tracers and flak (`makeFlak`). Then the bomb lands and they fly on, or they go down trailing smoke.
+  - **Submarines** sail from their patrol position to a firing point off the enemy coast, then launch (`makeVoyage`). Each patrol zone has a `route` of sea waypoints in `WOPR_SUB_ZONES`, so nothing cuts across land (the Turkish straits are too narrow for this map to show). **This is for show**: ranges and intercept odds use the patrol position, where the order was given. A sub that has fired stays at its firing point.
+- **Silhouettes** live in `UNIT_SHAPES` and are shared by the globe and the panel's glyphs.
 - **`prefers-reduced-motion`** turns off spin, sway, camera flights and the strike sequence, including the intro's looping one.
 - The canvas is not reachable by keyboard or screen reader, so **every action also exists as a button in the panel**. Keep it that way.
 

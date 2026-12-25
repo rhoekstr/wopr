@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
-import { Globe, scheduleStrikes, greatCircleKm, isOnHomeSoil } from "./globe.jsx";
+import { Globe, UNIT_SHAPES, scheduleStrikes, greatCircleKm, isOnHomeSoil } from "./globe.jsx";
 
 // ─── Shared constants ──────────────────────────────────────────────────────────
 const DIFFICULTIES = ["easy", "medium", "hard", "impossible"];
@@ -1492,16 +1492,19 @@ const WOPR_US_SILOS = [
 // Submarines patrol a random spot inside the waters they are named for, and bombers sit at a
 // random inland base, so distances (and therefore odds) differ every game.
 // Each sub carries 2 missiles. Each bomber flies 1 sortie per game.
+// `route` is the sea lane a sub takes to its firing point off the enemy coast, as [lat, lon].
+// It is for show: odds come from the patrol position, where the order was given.
+const WOPR_MED = [[36, -9], [35.9, -5.6], [36.4, -2], [37.6, 4], [37.6, 10.4], [36, 16], [36, 22.6], [37.6, 24.8], [39.8, 25.4], [40.7, 27.8], [41.5, 29.3]];
 const WOPR_SUB_ZONES = {
   us: [
-    { name: "PACIFIC",  lat: [30, 44], lon: [-133, -127] },
-    { name: "ATLANTIC", lat: [29, 35], lon: [-74, -66] },
-    { name: "GULF",     lat: [25, 28], lon: [-94, -86] },
+    { name: "PACIFIC",  lat: [30, 44], lon: [-133, -127], route: [[47, -160], [49, 175], [50.5, 161]] },
+    { name: "ATLANTIC", lat: [29, 35], lon: [-74, -66],   route: [[45, -40], [60, -16], [69, 5], [72.5, 22], [71, 38]] },
+    { name: "GULF",     lat: [25, 28], lon: [-94, -86],   route: [[24.2, -83.5], [24, -81], [27.5, -79.2], [33, -60], ...WOPR_MED, [43.8, 33.5]] },
   ],
   ru: [
-    { name: "NORTHERN FLEET", lat: [70, 74],     lon: [36, 50] },
-    { name: "PACIFIC FLEET",  lat: [49, 55],     lon: [145, 151] },
-    { name: "BLACK SEA FLT",  lat: [42.6, 43.8], lon: [31, 37] },
+    { name: "NORTHERN FLEET", lat: [70, 74],     lon: [36, 50],   route: [[72.5, 22], [69, 5], [60, -16], [46, -44], [39, -70]] },
+    { name: "PACIFIC FLEET",  lat: [49, 55],     lon: [145, 151], route: [[48.3, 153.5], [48, 175], [46, -160], [40, -127]] },
+    { name: "BLACK SEA FLT",  lat: [42.6, 43.8], lon: [31, 37],   route: [...[...WOPR_MED].reverse(), [33, -40], [32.5, -75]] },
   ],
 };
 const WOPR_BOMBER_ZONES = {
@@ -1598,6 +1601,9 @@ function wopr_genSubs(side, n) {
     lat: wopr_uniform(zone.lat), lon: wopr_uniform(zone.lon),
   }));
 }
+
+const wopr_subRoute = (side, sub) =>
+  WOPR_SUB_ZONES[side].find(zone => zone.name === sub.name).route.map(([lat, lon]) => ({ lat, lon }));
 
 // Bombers: random inland bases, kept clear of existing sites so markers stay tappable.
 function wopr_genBombers(side, n, occupied) {
@@ -1860,6 +1866,7 @@ function wopr_resolveRound(state) {
   for (const { side, index, launch, source, target, outcome, tries, reach } of flown) {
     s.strikes.push({ side, index, launch, outcome });
     source.launched = true;
+    if (source.kind === "sub") Object.assign(source, wopr_subRoute(side, source).at(-1));   // it stays where it fired
     for (const { cityId, chance, stopped } of tries) {
       wopr_getSide(s, wopr_oppSide(side)).cities.find(c => c.id === cityId).interceptors--;
       log.push(`▸ INTERCEPT ${stopped ? "" : "FAILED "}[${Math.round(chance * 100)}%] — MISSILE ${stopped ? "NEUTRALIZED" : "THROUGH"}`);
@@ -1952,9 +1959,7 @@ function WOPR_Glyph({ kind, color, size = 14 }) {
   return (
     <svg width={size} height={size} viewBox="0 0 22 22" aria-hidden="true" style={{ flexShrink: 0 }} fill={color || WOPR_KIND_COLOR[kind]}>
       {kind === "city"   && <circle cx={11} cy={11} r={6} />}
-      {kind === "silo"   && <polygon points="11,3 19,18 3,18" />}
-      {kind === "sub"    && <polygon points="0,12 4,8 8,8 8,5 14,5 14,8 18,8 22,12 18,16 4,16" />}
-      {kind === "bomber" && <polygon points="11,2 22,18 11,14 0,18" />}
+      {UNIT_SHAPES[kind] && <polygon points={UNIT_SHAPES[kind].map(([x, y]) => `${x + 11},${y + 11}`).join(" ")} />}
     </svg>
   );
 }
@@ -2063,9 +2068,10 @@ const wopr_arcVariant = (launches, i) =>
 // Turns resolved strikes into the globe's animation script, shots at silos first.
 function wopr_scriptStrikes(before, strikes) {
   return scheduleStrikes(strikes.map(({ side, index, launch, outcome }) => {
-    const def = wopr_oppSide(side);
+    const def = wopr_oppSide(side), from = wopr_findSource(before, side, launch.siloId);
     return {
-      from: wopr_findSource(before, side, launch.siloId),
+      from, sourceId: launch.siloId,
+      route: from.kind === "sub" ? wopr_subRoute(side, from) : undefined,
       to: wopr_findTarget(before, launch.targetSide, launch.targetId),
       targetId: launch.targetId,
       kind: launch.isBomber ? "bomber" : "missile",
@@ -2078,11 +2084,16 @@ function wopr_scriptStrikes(before, strikes) {
   }).filter(x => x.from && x.to).sort((a, b) => (b.to.kind === "silo") - (a.to.kind === "silo") || Math.random() - 0.5));
 }
 
-// The intro screen's looping exchange: the awrylabs.com WOPR animation, on a globe.
+// The intro screen's looping exchange, after the awrylabs.com WOPR animation: missiles both ways,
+// a submarine run from each side, one bomber that gets through and one that doesn't.
 const WOPR_DEMO = scheduleStrikes([
-  [WOPR_US_SILOS[2], WOPR_RU_CITIES[0], "us"], [WOPR_RU_SILOS[5], WOPR_US_CITIES[1], "ru"],
-  [WOPR_US_SILOS[4], WOPR_RU_CITIES[2], "us"], [WOPR_RU_SILOS[2], WOPR_US_CITIES[0], "ru"],
-].map(([from, to, side]) => ({ from, to, kind: "missile", color: WOPR_SIDES[side].color, outcome: "hit" })));
+  ["us", WOPR_US_SILOS[2], WOPR_RU_CITIES[0]], ["ru", WOPR_RU_SILOS[5], WOPR_US_CITIES[1]],
+  ["us", { lat: 32, lon: -70, name: "ATLANTIC" }, WOPR_RU_CITIES[1], "sub"], ["ru", { lat: 43, lon: 34, name: "BLACK SEA FLT" }, WOPR_US_CITIES[0], "sub"],
+  ["us", { lat: 46, lon: -92 }, WOPR_RU_CITIES[4], "bomber"], ["ru", { lat: 60, lon: 45 }, WOPR_US_CITIES[2], "bomber", "shotdown"],
+].map(([side, from, to, kind, outcome = "hit"], i) => ({
+  from, to, outcome, sourceId: i, color: WOPR_SIDES[side].color,
+  kind: kind === "bomber" ? kind : "missile", route: kind === "sub" ? wopr_subRoute(side, from) : undefined,
+})));
 const WOPR_NONE = [];
 
 // ── Main component ────────────────────────────────────────────────────────────
@@ -2266,7 +2277,7 @@ function WOPR({ onBack }) {
     if (look === "world") return { lat: 70, lon: -97, zoom: 1.04, sway: 7, padTop };
     if (look === "after") return { lat: 70, lon: -97, zoom: 1.04, spin: -4, padTop };
     const s = state[look];
-    return { ...WOPR_SIDES[look].home, fit: [...s.cities, ...s.silos, ...s.subs, ...s.bombers], padTop };
+    return { ...WOPR_SIDES[look].home, fit: [...s.cities, ...s.silos, ...s.subs.filter(x => !x.launched), ...s.bombers], padTop };
   }, [look, camera.n, state.gameId, phase === "intro"]);
   useEffect(() => setCamera(c => (c.manual ? { ...c, manual: null } : c)), [phase]);
 

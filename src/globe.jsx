@@ -26,6 +26,15 @@ const PALETTE = {
   bomber: "#ffdd00", bomberDim: "#5a4a00",
 };
 
+// Unit silhouettes on a ±11 grid, nose up. The panel's glyphs use the same ones.
+const PLANE_HALF = [[0, -10.5], [1.2, -8.5], [1.4, -3.4], [3.7, -1.7], [3.7, -3.4], [4.9, -3.4], [4.9, -0.8],
+  [6.9, 0.7], [6.9, -1], [8, -1], [8, 1.5], [10.8, 3.6], [10.8, 5], [1.4, 1.9], [1, 6.6], [4.2, 8.9], [4.2, 10.2], [0, 9.1]];
+export const UNIT_SHAPES = {
+  silo: [[0, -8], [7, 5], [-7, 5]],
+  sub: [[-11, 0], [-7, -3.5], [-2.5, -3.5], [-2.5, -6.5], [2.5, -6.5], [2.5, -3.5], [7, -3.5], [11, 0], [7, 3.5], [-7, 3.5]],
+  bomber: [...PLANE_HALF, ...PLANE_HALF.slice(1, -1).reverse().map(([x, y]) => [-x, y])],
+};
+
 // ─── Sphere math ──────────────────────────────────────────────────────────────
 function toVec(lat, lon) {
   const a = lat * RAD, o = lon * RAD, c = Math.cos(a);
@@ -44,17 +53,18 @@ function slerp(a, b, ang, t) {
   return [a[0] * p + b[0] * q, a[1] * p + b[1] * q, a[2] * p + b[2] * q];
 }
 
-// A flight path: great circle lifted off the surface. Bombers stay low; repeat shots
-// between the same pair climb a little higher so they stay distinguishable.
+// A flight path: great circle lifted off the surface. Repeat shots between the same pair climb a
+// little higher so they stay distinguishable. Bombers climb out, then hold a low cruise.
 function makeFlight(from, to, kind, variant = 0) {
   const a = toVec(from.lat, from.lon), b = toVec(to.lat, to.lon);
   const ang = angleBetween(a, b);
-  const lift = kind === "bomber" ? 0.035 : (0.1 + 0.2 * ang) * (1 + 0.22 * variant);
-  return { a, b, ang, lift };
+  const cruise = kind === "bomber";
+  const lift = cruise ? 0.035 : (0.1 + 0.2 * ang) * (1 + 0.22 * variant);
+  return { a, b, ang, lift, cruise };
 }
 function flightPoint(f, t) {
   const p = slerp(f.a, f.b, f.ang, t);
-  const r = 1 + f.lift * Math.sin(Math.PI * t);
+  const r = 1 + f.lift * Math.sin(Math.PI * (f.cruise ? Math.min(t * 5, 0.5) : t));
   return [p[0] * r, p[1] * r, p[2] * r];
 }
 
@@ -117,19 +127,63 @@ const STARS = Array.from({ length: 420 }, () => {
 // ─── Strike timing ────────────────────────────────────────────────────────────
 const IMPACT_MS = 1500;
 const INTERCEPT_T = 0.74;   // fraction of the flight where interceptors meet the missile
-const AAA_T = 0.9;
+const FLAK_T = 0.78;        // where a bomber comes into range of the guns
+const AAA_T = 0.93;         // where it goes down, if it does
+const FLAK_MS = 620;        // how long one burst hangs in the air
+const SHELL_MS = 280;       // how long a shell takes to climb to it
 
+const jitter = (v, by) => v.map(k => k + (Math.random() - 0.5) * 2 * by);
+
+// Flak along the last stretch of a bomber's run. Each burst has its place, its moment and the gun
+// that fired it. The last one finds the aircraft if it was shot down.
+function makeFlak(flight, outcome) {
+  const end = outcome === "shotdown" ? AAA_T : 1, n = 30;
+  return Array.from({ length: n }, (_, k) => {
+    const born = FLAK_T + ((end - FLAK_T) * (k + 1)) / n;
+    const on = outcome === "shotdown" && k === n - 1;
+    return {
+      born,
+      at: on ? flightPoint(flight, born) : jitter(flightPoint(flight, born + 0.03 * Math.random()), 0.034),
+      gun: jitter(slerp(flight.a, flight.b, flight.ang, Math.min(1, born + 0.05)), 0.05),
+    };
+  });
+}
+
+// A submarine's run from its patrol station through sea waypoints to its firing point.
+function makeVoyage(from, route, color) {
+  const pts = [from, ...route].map(p => toVec(p.lat, p.lon)), marks = [0];
+  for (let i = 1; i < pts.length; i++) marks.push(marks[i - 1] + angleBetween(pts[i - 1], pts[i]));
+  return { pts, marks, color, shots: 0, start: 150, dur: clamp(1500 + 700 * marks.at(-1), 1800, 3000) };
+}
+function voyagePoint(v, u) {
+  const d = clamp(u, 0, 1) * v.marks.at(-1);
+  const i = Math.max(1, v.marks.findIndex(m => m >= d)), leg = v.marks[i] - v.marks[i - 1];
+  return slerp(v.pts[i - 1], v.pts[i], leg, leg ? (d - v.marks[i - 1]) / leg : 1);
+}
+
+// list: [{ from, to, kind, color, outcome, sourceId, targetId, variant?, interceptors?, route? }]
+// `route` is a submarine's sea lane; its missiles leave from the last point on it.
 export function scheduleStrikes(list) {
   const gap = clamp(2200 / Math.max(1, list.length), 70, 260);
-  const strikes = list.map((s, i) => ({
-    ...s,
-    flight: makeFlight(s.from, s.to, s.kind, s.variant),
-    guards: (s.interceptors || []).map(c => toVec(c.lat, c.lon)),
-    delay: 250 + i * gap,
-    dur: s.kind === "bomber" ? 3000 : 2500,
-  }));
+  const voyages = new Map();
+  const strikes = list.map((s, i) => {
+    let from = s.from, delay = 250 + i * gap;
+    if (s.route) {
+      if (!voyages.has(s.sourceId)) voyages.set(s.sourceId, makeVoyage(s.from, s.route, s.color));
+      const v = voyages.get(s.sourceId);
+      from = s.route.at(-1);
+      delay = v.start + v.dur + 200 + 300 * v.shots++;
+    }
+    const flight = makeFlight(from, s.to, s.kind, s.variant), bomber = s.kind === "bomber";
+    return {
+      ...s, flight, delay,
+      guards: (s.interceptors || []).map(c => toVec(c.lat, c.lon)),
+      flak: bomber ? makeFlak(flight, s.outcome) : null,
+      dur: bomber ? 4600 : 2500,
+    };
+  });
   const total = strikes.reduce((m, s) => Math.max(m, s.delay + s.dur), 0) + IMPACT_MS;
-  return { strikes, total };
+  return { strikes, voyages: [...voyages.values()], total };
 }
 
 // ─── Renderer ─────────────────────────────────────────────────────────────────
@@ -144,7 +198,7 @@ function createGlobe(canvas, callbacks) {
   let scene = { sites: [], arcs: [] };
   let siteVecs = [];
   let arcFlights = [];
-  let battle = null;          // { strikes, total, loop, start }
+  let battle = null;          // { strikes, voyages, total, loop, start }
   let basis = null;
   let hover = null;
   let missileSpots = [];
@@ -385,7 +439,7 @@ function createGlobe(canvas, callbacks) {
       ctx.strokeStyle = arc.color; ctx.globalAlpha = 0.5; ctx.lineWidth = 1.2;
       strokeSpan(f, t, 1);
       ctx.setLineDash([]); ctx.globalAlpha = 1;
-      const p = drawWarhead(f, t, arc.color);
+      const p = arc.kind === "bomber" ? drawPlane(f, t, arc.color) : drawWarhead(f, t, arc.color);
       if (!p.hidden) heads.push({ arc, p });
     });
     for (const { arc, p } of heads) {
@@ -412,16 +466,33 @@ function createGlobe(canvas, callbacks) {
     pts.forEach(([a, b], i) => (i ? ctx.lineTo(x + a * s, y + b * s) : ctx.moveTo(x + a * s, y + b * s)));
     ctx.closePath();
   }
-  const SHAPES = {
-    silo: [[0, -8], [7, 5], [-7, 5]],
-    sub: [[-11, 0], [-7, -3.5], [-2.5, -3.5], [-2.5, -6.5], [2.5, -6.5], [2.5, -3.5], [7, -3.5], [11, 0], [7, 3.5], [-7, 3.5]],
-    bomber: [[0, -8], [10, 6], [0, 2], [-10, 6]],
-  };
-  function drawSites(now, downed) {
-    const s = clamp(R / 330, 0.62, 1.2);
+  const unitScale = () => clamp(R / 330, 0.62, 1.2);
+  // A unit drawn at any angle, for aircraft and submarines under way.
+  function drawUnit(kind, p, turn, size, color, alpha = 1, flip = 1) {
+    if (color) glowDot(p, 15 * size, color, 0.4 * alpha);
+    ctx.save();
+    ctx.translate(p.x, p.y); ctx.rotate(turn); ctx.scale(flip, 1);
+    ctx.globalAlpha = alpha;
+    poly(0, 0, size, UNIT_SHAPES[kind]);
+    ctx.fillStyle = PALETTE[kind]; ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 1;
+    ctx.fill(); ctx.stroke();
+    ctx.restore();
+  }
+  // Points along its flight path. `sink` 0..1 brings it down out of control.
+  function drawPlane(f, t, color, alpha = 1, sink = 0) {
+    const v = flightPoint(f, t), drop = 1 - (sink * f.lift) / (1 + f.lift);
+    const p = project(v.map(k => k * drop)), q = project(flightPoint(f, t + 0.01));
+    if (p.hidden) return p;
+    const base = project(v);
+    drawUnit("bomber", p, Math.atan2(q.y - base.y, q.x - base.x) + Math.PI / 2 + sink * 5, unitScale() * 1.5 * (1 - 0.5 * sink), color, alpha);
+    return p;
+  }
+  function drawSites(now, downed, away) {
+    const s = unitScale();
     const pulse = calm.matches ? 0.5 : (Math.sin(now / 260) + 1) / 2;
     const spots = [];
     scene.sites.forEach((site, i) => {
+      if (away.has(site.id)) return;
       const p = project(siteVecs[i]);
       if (p.hidden || p.x < -20 || p.y < -20 || p.x > W + 20 || p.y > H + 20) return;
       const dead = !site.alive || downed.has(site.id);
@@ -449,7 +520,7 @@ function createGlobe(canvas, callbacks) {
       } else {
         ctx.fillStyle = PALETTE[site.kind + (spent ? "Dim" : "")];
         ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 1;
-        poly(p.x, p.y, s, SHAPES[site.kind]); ctx.fill(); ctx.stroke();
+        poly(p.x, p.y, s, UNIT_SHAPES[site.kind]); ctx.fill(); ctx.stroke();
       }
       ctx.globalAlpha = 1;
       if (site.targetable) {
@@ -503,15 +574,83 @@ function createGlobe(canvas, callbacks) {
     }
     ctx.stroke(); ctx.globalAlpha = 1;
   }
+  function drawVoyage(v, elapsed) {
+    const u = clamp((elapsed - v.start) / v.dur, 0, 1), e = u * u * (3 - 2 * u);
+    const p = project(voyagePoint(v, e)), q = project(voyagePoint(v, e + 0.01)), o = project(voyagePoint(v, e - 0.01));
+    if (u < 1) {                                // wake, fading astern
+      const tail = Math.min(0.22, e);
+      for (let b = 0; b < 4; b++) {
+        ctx.strokeStyle = "#9fd4ff"; ctx.globalAlpha = 0.16 * (b + 1); ctx.lineWidth = 1 + b * 0.4;
+        ctx.beginPath();
+        let pen = false;
+        for (let i = 0; i <= 8; i++) pen = plot(project(voyagePoint(v, e - tail * (1 - (b + i / 8) / 4))), pen);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+    // Seen side on, so it faces left or right rather than turning.
+    if (!p.hidden) drawUnit("sub", p, 0, unitScale(), v.color, 1, q.x - o.x < 0 ? -1 : 1);
+  }
+  function drawFlak(s, t) {
+    s.flak.forEach((b, k) => {
+      const age = (t - b.born) * s.dur;
+      if (age < -SHELL_MS || age > FLAK_MS) return;
+      const at = project(b.at);
+      if (at.hidden) return;
+      if (age < 0) {                            // tracer on its way up
+        const gun = project(b.gun), h = 1 + age / SHELL_MS, tail = Math.max(0, h - 0.4);
+        if (gun.hidden) return;
+        ctx.strokeStyle = "#ffe08a"; ctx.globalAlpha = 0.95; ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(gun.x + (at.x - gun.x) * tail, gun.y + (at.y - gun.y) * tail);
+        ctx.lineTo(gun.x + (at.x - gun.x) * h, gun.y + (at.y - gun.y) * h);
+        ctx.stroke(); ctx.globalAlpha = 1;
+        return;
+      }
+      const q = age / FLAK_MS, size = unitScale() * (1.4 + 2.6 * Math.sqrt(q) + (k % 3) * 0.5);
+      ctx.fillStyle = "#cfc6ae"; ctx.globalAlpha = 0.55 * (1 - q);
+      circle(at.x, at.y, size); ctx.fill(); ctx.globalAlpha = 1;
+      if (age > 240) return;
+      const flash = 1 - age / 240;
+      glowDot(at, unitScale() * 13, "rgba(255,190,70,1)", flash);
+      ctx.fillStyle = "#fff6d8"; ctx.globalAlpha = flash;
+      circle(at.x, at.y, unitScale() * 2.2); ctx.fill(); ctx.globalAlpha = 1;
+    });
+  }
+  // A bomber flies the whole way: contrail, flak near the target, then either the bomb lands and
+  // it flies on, or it goes down trailing smoke.
+  function drawBomber(s, t, after) {
+    const f = s.flight, down = s.outcome === "shotdown", stop = down ? AAA_T : 1;
+    const fade = clamp(1 - after / 900, 0, 1);
+    if (fade > 0) drawTrail(f, clamp(t - 0.22, 0, stop), Math.min(t, stop), s.color, 0.6 * fade);
+    drawFlak(s, t);
+    if (after <= 0) { drawPlane(f, t, s.color); return; }
+    if (!down) { if (fade > 0) drawPlane(f, t, s.color, fade); return; }
+    const fall = after / 1100;
+    if (fall >= 1) return;
+    for (let k = 5; k > 0; k--) {               // smoke behind the wreck
+      const back = fall - k * 0.07;
+      if (back <= 0) continue;
+      const v = flightPoint(f, stop + 0.035 * back), p = project(v.map(c => c * (1 - (back * f.lift) / (1 + f.lift))));
+      if (p.hidden) continue;
+      ctx.fillStyle = "#8d8778"; ctx.globalAlpha = 0.4 * (1 - fall);
+      circle(p.x, p.y, unitScale() * (1.5 + 0.7 * k)); ctx.fill(); ctx.globalAlpha = 1;
+    }
+    drawPlane(f, stop + 0.035 * fall, "rgba(255,110,30,1)", 1 - fall * fall, fall);
+  }
   function drawBattle(elapsed) {
+    for (const v of battle.voyages) drawVoyage(v, elapsed);
     for (const s of battle.strikes) {
       const t = (elapsed - s.delay) / s.dur;
       if (t <= 0) continue;
       const stop = s.outcome === "intercepted" ? INTERCEPT_T : s.outcome === "shotdown" ? AAA_T : 1;
       const after = elapsed - s.delay - stop * s.dur;
       const fade = after > 0 ? clamp(1 - after / 1300, 0, 1) : 1;
-      if (fade > 0) drawTrail(s.flight, clamp(t - 0.6, 0, stop), Math.min(t, stop), s.color, fade);
-      if (after <= 0) drawWarhead(s.flight, t, s.color);
+      if (s.kind === "bomber") drawBomber(s, t, after);
+      else {
+        if (fade > 0) drawTrail(s.flight, clamp(t - 0.6, 0, stop), Math.min(t, stop), s.color, fade);
+        if (after <= 0) drawWarhead(s.flight, t, s.color);
+      }
 
       // Interceptors climb to the meeting point. If the missile gets through, they fizzle there.
       if (s.guards.length && t > 0.45) {
@@ -557,15 +696,17 @@ function createGlobe(canvas, callbacks) {
     last = now;
     stepCamera(now, dt);
     let elapsed = 0;
-    const downed = new Set();
+    const downed = new Set(), away = new Set();   // destroyed so far, and units under way
     if (battle) {
       elapsed = now - battle.start;
       if (battle.loop) elapsed %= battle.total + 600;
-      for (const s of battle.strikes)
+      for (const s of battle.strikes) {
         if (s.outcome === "hit" && elapsed > s.delay + s.dur) downed.add(s.targetId);
+        if (s.route || (s.kind === "bomber" && elapsed > s.delay)) away.add(s.sourceId);
+      }
     }
     drawSky(now); drawOcean(); drawGraticule(); drawLand(); drawShade();
-    drawSites(now, downed);
+    drawSites(now, downed, away);
     drawOrders(now);
     if (battle) drawBattle(elapsed);
   }
