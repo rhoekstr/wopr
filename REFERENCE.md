@@ -106,6 +106,7 @@ Within WOPR, three extra 8-bit accent colors distinguish unit types (see §9.3).
 - **`TopBar`** — "← Menu", the awryLabs credit, and an optional help button.
 - **`SegBar`** — segmented toggle for mode, difficulty, board size and side. Tapping the option already selected does nothing, so it can't wipe a game.
 - **`SetupBars`** — the mode and difficulty `SegBar`s every game starts with.
+- **`GameOver`** — the end-of-game card (§4.8).
 - **`NewGameButton`** — an `ActionButton` whose icon turns once the game is `over`.
 - **`ActionButton`**, **`Scoreboard`**, **`BoardSvg`**, **`GameShell`**, **`tapTarget`**.
 - **`MODES`, `MODE_LABELS`, `PLAYER_LABELS`, `DIFFICULTIES`, `DIFF_LABELS`, `DIFF_COLORS`** — shared constants.
@@ -129,6 +130,18 @@ Same approach as the project cards on awrylabs.com: small SVGs that act out a sc
 - **Control icons** (`ModeIcon`, `LevelIcon`, `ReplayIcon`, `TrefoilIcon`, `Thinking`, `Cursor`) use the button's text color. All icons are `aria-hidden`; the label beside them does the talking.
 - **`UnitIcon`** animates the field manual's units, using the globe's `UNIT_SHAPES`.
 - The `MINI_*` outlines in the war icon were projected from `geo.js`. Don't hand-edit them.
+
+### 4.8 Endings
+
+Every game ends the same way, through `GameOver`:
+
+1. The winning move lands and gets `GAME_OVER_DELAY` (900ms) on its own: a line through three in a row, blinking discs, marked territory.
+2. A card covers the board with the winner's own piece (`Emblem`), who won, by how much, and **Play Again**. **See Board** puts it away to study the position.
+3. The status line stays filled with the winner's color until the next game, and screen readers hear it.
+
+Rays and confetti appear when a person wins, or either CPU in CPU vs CPU. Losing to the CPU or drawing gets a plain card. In the war game, only a peace with no casualties gets them.
+
+A board game passes its ending to `GameShell` as `result`: `{ pieces, title, detail, color, celebrate }`, or a falsy value while play continues.
 
 ## 5. Tic-Tac-Toe
 
@@ -167,12 +180,14 @@ Function namespace: `c4*` (`c4Apply`, `c4GetBestCol`, `c4Evaluate`).
 Classic Lucas (1889) game. Three board sizes (4×4, 6×6, 8×8). Three modes.
 
 **State** (`dab_makeState`):
-- `h[r][c]` — N+1 rows × N cols of horizontal edges
-- `v[r][c]` — N rows × N+1 cols of vertical edges
+- `h[r][c]` — N+1 rows × N cols of horizontal edges, each `false` or the player who drew it
+- `v[r][c]` — N rows × N+1 cols of vertical edges, likewise
 - `boxes[r][c]` — owner of each box (`null | "P1" | "P2"`)
 - `turn`, `scores`, `done`, `lastMove`
 
 A box closes when all four edges are placed. Closing a box gives the player a free turn (they go again).
+
+Drawn edges are thick, solid and keep their player's color; the latest has a white core. Open edges are thin and dotted, so the two never look alike.
 
 **AI levels:**
 - **Easy** — 50% random, 50% takes any closing move.
@@ -194,7 +209,7 @@ Three board sizes (5×5, 7×7, 9×9). Three difficulty levels (Easy / Medium / H
 - Ko: a board position cannot exactly recur. Tracked via a `Set<boardKey>` in component state.
 - Game ends after two consecutive passes.
 
-**Scoring** (Chinese rules, simplified): stones + enclosed-territory regions. White receives a 6.5 komi.
+**Scoring** (Chinese rules, simplified): stones + enclosed-territory regions. White receives a 6.5 komi. When the game ends, `territory` marks each enclosed point for the side that holds it.
 
 **AI**:
 - **Easy** — Random legal move that isn't self-atari or own-territory fill.
@@ -375,7 +390,7 @@ The bar fills as tension rises: green at 3 and above, amber at 2, red at 1.
 
 ### 9.13 End conditions
 
-In priority order. Each sets `state.outcome` (`title`, `quote`).
+In priority order. Each sets `state.outcome` (`kind`, `title`, `quote`), declared over the globe (§4.8) with both sides' surviving cities and dead.
 
 1. **Both sides annihilated** → mutual annihilation.
 2. **One side annihilated** → the other side wins, for what that's worth.

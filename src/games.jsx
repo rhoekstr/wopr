@@ -1,6 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { Globe, UNIT_SHAPES, scheduleStrikes, greatCircleKm, isOnHomeSoil } from "./globe.jsx";
-import { GameIcon, ModeIcon, LevelIcon, ReplayIcon, TrefoilIcon, UnitIcon, Thinking, Cursor, PULSE } from "./icons.jsx";
+import { GameIcon, ModeIcon, LevelIcon, ReplayIcon, TrefoilIcon, UnitIcon, Thinking, Cursor, Emblem, Confetti, WinLine, PULSE, ARRIVE, ONCE } from "./icons.jsx";
 
 // ─── Shared constants ──────────────────────────────────────────────────────────
 const DIFFICULTIES = ["easy", "medium", "hard", "impossible"];
@@ -140,11 +140,46 @@ function Scoreboard({ items, theme }) {
   );
 }
 
+// The end of a game, declared over the board. It waits a beat so the winning move is seen first,
+// and steps aside on request so the final position can be studied.
+// result: { pieces, title, detail, color, celebrate }
+const GAME_OVER_DELAY = 900;
+function GameOver({ theme, result, onAgain, againLabel = "Play Again", viewLabel = "See Board" }) {
+  const [stage, setStage] = useState("waiting");
+  const compact = useLayout().h < 700;
+  useEffect(() => {
+    const t = setTimeout(() => setStage("open"), GAME_OVER_DELAY);
+    return () => clearTimeout(t);
+  }, []);
+  if (stage !== "open") return null;
+  const { pieces, title, detail, color, celebrate } = result;
+  const button = { padding: "0 12px", letterSpacing: "0.08em", flex: "1 1 auto" };
+  return (
+    <div style={{ position: "absolute", inset: 0, zIndex: 2, display: "flex", alignItems: "center", justifyContent: "center", background: `${theme.bg}99` }}>
+      {celebrate && <Confetti color={color} />}
+      <div className={ARRIVE} style={{
+        ...ONCE, position: "relative", width: "min(360px, 94%)", maxHeight: "100%", overflowY: "auto", fontFamily: MONO,
+        display: "flex", flexDirection: "column", alignItems: "center", gap: compact ? 6 : 10, padding: compact ? 10 : 16, textAlign: "center",
+        background: `${theme.bg}f2`, border: `3px solid ${color}`, borderRadius: 8, boxShadow: `0 0 36px ${color}66`,
+      }}>
+        <Emblem pieces={pieces} color={color} celebrate={celebrate} size={compact ? 64 : 104} />
+        <div style={{ fontSize: compact ? 22 : "clamp(24px, 6.5vw, 32px)", lineHeight: 1.1, fontWeight: "bold", letterSpacing: "0.06em", color, textTransform: "uppercase", textShadow: `0 0 14px ${color}88` }}>{title}</div>
+        <div style={{ fontSize: 13, lineHeight: 1.4, color: "#fff" }}>{detail}</div>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, width: "100%", marginTop: 4 }}>
+          <ActionButton theme={theme} color={color} solid onClick={onAgain} style={button}>{againLabel}</ActionButton>
+          <ActionButton theme={theme} onClick={() => setStage("dismissed")} style={button}>{viewLabel}</ActionButton>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 // Frame shared by the four board games. Portrait stacks: bar, setup, status, board, actions.
 // Wide puts the board on the left at full height and everything else in a side panel.
 // The board gets whatever space is left; its SVG scales to fit, so there are no fixed sizes.
-function GameShell({ theme, id, over, title, subtitle, onBack, setup, status, statusColor, detail, scores, board, actions, note }) {
+function GameShell({ theme, id, result, onAgain, title, subtitle, onBack, setup, status, statusColor, detail, scores, board, actions, note }) {
   const { wide, tight } = useLayout();
+  const over = !!result;
   const gap = tight ? 7 : 12;
   const boardMin = "min(280px, 84vw)";
   return (
@@ -168,7 +203,10 @@ function GameShell({ theme, id, over, title, subtitle, onBack, setup, status, st
         </div>
         <div style={{ order: 3, width: "100%", maxWidth: 440, display: "flex", flexDirection: "column", gap: 6 }}>{setup}</div>
         <div style={{ order: 4, textAlign: "center" }}>
-          <div aria-live="polite" style={{ fontSize: 18, fontWeight: "bold", color: statusColor, minHeight: 24 }}>{status}</div>
+          <div aria-live="polite" style={{
+            fontSize: 18, lineHeight: "24px", fontWeight: "bold", minHeight: 24, padding: "0 12px", borderRadius: 3,
+            color: over ? theme.bg : statusColor, background: over ? statusColor : "transparent",
+          }}>{status}</div>
           {detail !== undefined && <div style={{ fontSize: 10, color: theme.dim, letterSpacing: "0.12em", minHeight: 14 }}>{detail}</div>}
         </div>
         <div style={{ order: 5 }}><Scoreboard items={scores} theme={theme} /></div>
@@ -179,6 +217,7 @@ function GameShell({ theme, id, over, title, subtitle, onBack, setup, status, st
         ? { order: 1, flex: "1 1 0", height: "100%", position: "relative", minWidth: 0, maxWidth: 760, maxHeight: 760, margin: "auto 0" }
         : { order: 6, flex: "1 1 0", width: "100%", maxWidth: 760, minHeight: boardMin, position: "relative" }}>
         {board}
+        {over && <GameOver theme={theme} result={result} onAgain={onAgain} />}
       </div>
     </div>
   );
@@ -371,7 +410,11 @@ function TicTacToe({ onBack }) {
   const canPlay = !isCpuTurn && !result && mode !== "cpu-cpu";
 
   return (
-    <GameShell theme={theme} id="ttt" over={!!result} title="Tic-Tac-Toe" onBack={onBack}
+    <GameShell theme={theme} id="ttt" onAgain={handleNewGame} result={result && {
+        ...(result.winner === "draw" ? { pieces: ["X", "O"], title: "Draw", detail: "The board is full. Nobody wins." }
+          : { pieces: [result.winner], title: statusText, detail: "Three in a row" }),
+        color: result.winner === "draw" ? "#cccccc" : statusColor, celebrate: result.winner !== "draw" && !(mode === "vs-cpu" && result.winner === "O"),
+      }} title="Tic-Tac-Toe" onBack={onBack}
       setup={<SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
         onDifficulty={d => { setDifficulty(d); resetGame(); }} />}
       status={statusText} statusColor={statusColor}
@@ -399,6 +442,11 @@ function TicTacToe({ onBack }) {
               </g>
             );
           })}
+          {result?.line.length > 0 && (() => {
+            const mid = i => [(i % 3) * (CELL + GAP) + CELL / 2, Math.floor(i / 3) * (CELL + GAP) + CELL / 2];
+            const [a, b] = [mid(result.line[0]), mid(result.line[2])], reach = k => (b[k] - a[k]) * 0.16;
+            return <WinLine width={8} d={`M${a[0] - reach(0)} ${a[1] - reach(1)}L${b[0] + reach(0)} ${b[1] + reach(1)}`} />;
+          })()}
         </BoardSvg>
       } />
   );
@@ -653,7 +701,11 @@ function Connect4({ onBack }) {
   );
 
   return (
-    <GameShell theme={theme} id="c4" over={!!result} title="Connect Four" onBack={onBack}
+    <GameShell theme={theme} id="c4" onAgain={handleNewGame} result={result && {
+        ...(result.winner === "draw" ? { pieces: ["R", "Y"], title: "Draw", detail: "The board is full. Nobody wins." }
+          : { pieces: [result.winner], title: statusText, detail: `${result.winner === "R" ? "Red" : "Yellow"} connects four` }),
+        color: result.winner === "draw" ? "#cccccc" : statusColor, celebrate: result.winner !== "draw" && !(mode === "vs-cpu" && result.winner === "Y"),
+      }} title="Connect Four" onBack={onBack}
       setup={<SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
         onDifficulty={d => { setDifficulty(d); resetGame(); }} />}
       status={statusText} statusColor={statusColor}
@@ -704,14 +756,16 @@ function Connect4({ onBack }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const DAB_SIZES = [4, 6, 8];
-const DAB_P1 = "#e05252";
-const DAB_P2 = "#4a9eed";
-const DAB_DOT = "#c8b89a";
-const DAB_HOVER = "#888";
+const DAB_P1 = "#ff5c5c";
+const DAB_P2 = "#3fa0ff";
+const DAB_DOT = "#f4e8cb";
+const DAB_OPEN = "#75684f";   // an edge nobody has drawn yet
 const DAB_CELL = 40;
 const DAB_MARGIN = 24;
-const DAB_DOT_R = 4;
+const DAB_DOT_R = 4.5;
+const dab_color = player => (player === "P1" ? DAB_P1 : DAB_P2);
 
+// Edges and boxes hold the player who drew or closed them, or null/false.
 function dab_makeState(N) {
   return {
     h: Array(N + 1).fill(null).map(() => Array(N).fill(false)),
@@ -740,8 +794,8 @@ function dab_checkBoxes(h, v, N) {
 function dab_apply(state, move, N) {
   const s = dab_clone(state);
   const { type, r, c } = move;
-  s.lastMove = { ...move, player: s.turn };
-  if (type === "h") s.h[r][c] = true; else s.v[r][c] = true;
+  s.lastMove = move;
+  s[type][r][c] = s.turn;
   const allClosed = dab_checkBoxes(s.h, s.v, N);
   let newlyClosed = 0;
   for (const [br, bc] of allClosed) {
@@ -904,7 +958,7 @@ function DotsAndBoxes({ onBack }) {
   const [p1Label, p2Label] = PLAYER_LABELS[mode];
   const winner = gameState.done ? (gameState.scores.P1 > gameState.scores.P2 ? "P1" : gameState.scores.P2 > gameState.scores.P1 ? "P2" : "draw") : null;
   const statusText = gameState.done ? (winner === "draw" ? "Draw!" : `${winner === "P1" ? p1Label : p2Label} wins!`) : `${gameState.turn === "P1" ? p1Label : p2Label}'s turn`;
-  const statusColor = gameState.done ? (winner === "draw" ? "#888" : winner === "P1" ? DAB_P1 : DAB_P2) : gameState.turn === "P1" ? DAB_P1 : DAB_P2;
+  const statusColor = gameState.done ? (winner === "draw" ? "#888" : dab_color(winner)) : dab_color(gameState.turn);
   const theme = THEMES.dab;
   const span = N * DAB_CELL + DAB_MARGIN * 2;
   const at = i => DAB_MARGIN + i * DAB_CELL;
@@ -915,7 +969,7 @@ function DotsAndBoxes({ onBack }) {
   // board without overlapping and are as large as they can be), plus the visible line.
   function renderEdge(type, r, c) {
     const isH = type === "h";
-    const placed = isH ? gameState.h[r][c] : gameState.v[r][c];
+    const owner = gameState[type][r][c], placed = !!owner;
     const lm = gameState.lastMove;
     const isLast = lm?.type === type && lm.r === r && lm.c === c;
     const isHover = hover?.type === type && hover.r === r && hover.c === c;
@@ -932,15 +986,21 @@ function DotsAndBoxes({ onBack }) {
         <polygon points={target} fill="transparent" style={{ cursor: canClick ? "pointer" : "default" }}
           onMouseEnter={() => canClick && setHover({ type, r, c })} onMouseLeave={() => setHover(null)}
           {...tapTarget(`${isH ? "Horizontal" : "Vertical"} edge, row ${r + 1}, column ${c + 1}, ${placed ? "drawn" : "open"}`, canClick, () => handleEdgeClick(type, r, c))} />
-        <line {...line} strokeLinecap="round" style={{ pointerEvents: "none", transition: "stroke 0.1s" }}
-          stroke={placed ? (isLast ? (lm.player === "P1" ? DAB_P1 : DAB_P2) : "#8a7f6c") : isHover ? DAB_HOVER : "#3a3324"}
-          strokeWidth={placed ? (isLast ? 3.5 : 2.5) : isHover ? 2 : 1.5} />
+        {/* Drawn edges keep their player's color and are solid; open ones are thin and dotted. */}
+        <line {...line} strokeLinecap="round" style={{ pointerEvents: "none" }}
+          stroke={placed ? dab_color(owner) : isHover ? dab_color(gameState.turn) : DAB_OPEN}
+          strokeWidth={placed ? 5 : isHover ? 4 : 1.5} strokeDasharray={placed || isHover ? undefined : "0.1 4.6"} opacity={isHover && !placed ? 0.6 : 1} />
+        {isLast && <line {...line} stroke="#fff" strokeWidth={1.6} strokeLinecap="round" style={{ pointerEvents: "none" }} />}
       </g>
     );
   }
 
   return (
-    <GameShell theme={theme} id="dab" over={gameState.done} title="Dots & Boxes" subtitle="Édouard Lucas · 1889" onBack={onBack}
+    <GameShell theme={theme} id="dab" onAgain={() => newGame()} result={winner && {
+        ...(winner === "draw" ? { pieces: ["P1", "P2"], title: "Draw", detail: `${gameState.scores.P1} boxes each` }
+          : { pieces: [winner], title: statusText, detail: `${Math.max(gameState.scores.P1, gameState.scores.P2)} boxes to ${Math.min(gameState.scores.P1, gameState.scores.P2)}` }),
+        color: winner === "draw" ? "#cccccc" : statusColor, celebrate: winner !== "draw" && !(mode === "vs-cpu" && winner === "P2"),
+      }} title="Dots & Boxes" subtitle="Édouard Lucas · 1889" onBack={onBack}
       setup={<>
         <SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
           onDifficulty={d => { setDifficulty(d); newGame(); }} />
@@ -955,9 +1015,9 @@ function DotsAndBoxes({ onBack }) {
         <BoardSvg w={span} h={span} onMouseLeave={() => setHover(null)}>
           {gameState.boxes.map((row, r) => row.map((owner, c) => owner && (
             <g key={`box-${r}-${c}`}>
-              <rect x={at(c) + 1} y={at(r) + 1} width={DAB_CELL - 2} height={DAB_CELL - 2} fill={owner === "P1" ? DAB_P1 : DAB_P2} opacity={0.2} />
-              <text x={at(c) + half} y={at(r) + half + 4} textAnchor="middle" fontSize={13} fontFamily={MONO} fontWeight="bold"
-                fill={owner === "P1" ? DAB_P1 : DAB_P2} opacity={0.85}>
+              <rect x={at(c) + 1} y={at(r) + 1} width={DAB_CELL - 2} height={DAB_CELL - 2} fill={dab_color(owner)} opacity={0.45} />
+              <text x={at(c) + half} y={at(r) + half + 4} textAnchor="middle" fontSize={15} fontFamily={MONO} fontWeight="bold"
+                fill="#fff">
                 {mode === "vs-cpu" ? (owner === "P1" ? "P" : "C") : owner[1]}
               </text>
             </g>
@@ -1071,6 +1131,7 @@ function go_tryPlace(board, r, c, color, N, history) {
 
 function go_scoreBoard(board, N, komi = 6.5) {
   let bScore = 0, wScore = komi;
+  const territory = [];   // [row, col, owner] for each enclosed empty point
   const visited = Array(N).fill(null).map(() => Array(N).fill(false));
   for (let r = 0; r < N; r++) {
     for (let c = 0; c < N; c++) {
@@ -1090,11 +1151,12 @@ function go_scoreBoard(board, N, komi = 6.5) {
           if (!visited[nr][nc]) { visited[nr][nc] = true; queue.push([nr, nc]); }
         }
       }
-      if (touchB && !touchW) bScore += region.length;
-      if (touchW && !touchB) wScore += region.length;
+      if (touchB === touchW) continue;   // open to both sides, or an empty board
+      if (touchB) bScore += region.length; else wScore += region.length;
+      for (const [tr, tc] of region) territory.push([tr, tc, touchB ? GO_BLACK : GO_WHITE]);
     }
   }
-  return { bScore, wScore };
+  return { bScore, wScore, territory };
 }
 
 function go_heuristicScore(board, N, color) {
@@ -1314,7 +1376,7 @@ function GoGame({ onBack }) {
 
   const [bLabel, wLabel] = PLAYER_LABELS[mode];
 
-  const { bScore, wScore } = gs.done ? go_scoreBoard(gs.board, N) : { bScore: 0, wScore: 0 };
+  const { bScore, wScore, territory } = gs.done ? go_scoreBoard(gs.board, N) : { bScore: 0, wScore: 0, territory: [] };
   const winner = gs.done ? (bScore > wScore ? "B" : "W") : null;
 
   const statusText = gs.done
@@ -1346,7 +1408,10 @@ function GoGame({ onBack }) {
   const tallyNote = key => `${gs.done ? "pts" : "cap"} · ${matchScores[key]} won`;
 
   return (
-    <GameShell theme={theme} id="go" over={gs.done} title="Go" subtitle="圍棋 · 2500 years old" onBack={onBack}
+    <GameShell theme={theme} id="go" onAgain={() => newGame()} result={winner && {
+        pieces: [winner], title: `${winner === "B" ? bLabel : wLabel} wins!`, color: winner === "B" ? "#d9b26a" : "#f0e8d0", celebrate: !(mode === "vs-cpu" && winner === "W"),
+        detail: `${winner === "B" ? "Black" : "White"} by ${Math.abs(bScore - wScore).toFixed(1)} points, ${Math.max(bScore, wScore).toFixed(1)} to ${Math.min(bScore, wScore).toFixed(1)}`,
+      }} title="Go" subtitle="圍棋 · 2500 years old" onBack={onBack}
       setup={<>
         <SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty} difficulties={GO_DIFFICULTIES}
           onDifficulty={d => { setDifficulty(d); newGame(); }} />
@@ -1374,6 +1439,11 @@ function GoGame({ onBack }) {
             ))}
             {starPoints(N).map(([r, c]) => (
               <circle key={`star-${r}-${c}`} cx={px(c)} cy={py(r)} r={3} fill={GO_LINE_CLR} />
+            ))}
+            {/* Once counted, enclosed points are marked for the side that holds them. */}
+            {territory.map(([r, c, owner]) => (
+              <rect key={`own-${r}-${c}`} x={px(c) - 5} y={py(r) - 5} width={10} height={10} rx={1.5}
+                fill={owner === GO_BLACK ? GO_B_COLOR : GO_W_COLOR} stroke={GO_LINE_CLR} strokeWidth={0.8} />
             ))}
             {hover && canClick && !gs.board[hover.r][hover.c] && (() => {
               const result = go_tryPlace(gs.board, hover.r, hover.c, gs.turn, N, gs.history);
@@ -1661,7 +1731,7 @@ function wopr_initState(usMode = "human", ruMode = "human") {
   return {
     gameId: Math.random(),   // lets the UI notice a fresh arsenal
     phase: "intro",
-    outcome: null,           // { title, quote } once the game ends
+    outcome: null,           // { kind, title, quote } once the game ends
     defcon: 3,
     round: 1,
     usMode, ruMode,
@@ -1934,11 +2004,11 @@ function wopr_resolveRound(state) {
   const deescalated = s.defcon === 5 && totalLaunched === 0;
   const losses = (wopr_totalCasualties(s, "us") + wopr_totalCasualties(s, "ru")).toFixed(1);
   const moral = "THE ONLY WINNING MOVE IS NOT TO PLAY.";
-  if (usGone && ruGone)  s.outcome = { title: "MUTUAL ANNIHILATION", quote: `A STRANGE GAME. ${moral}` };
-  else if (ruGone)       s.outcome = { title: "USA VICTORIOUS", quote: moral };
-  else if (usGone)       s.outcome = { title: "USSR VICTORIOUS", quote: moral };
-  else if (noSources)    s.outcome = { title: "ARSENALS EXPENDED. STALEMATE.", quote: moral };
-  else if (deescalated)  s.outcome = { title: "DEFCON 5. PEACE.", quote: moral };
+  if (usGone && ruGone)  s.outcome = { kind: "ruin", title: "MUTUAL ANNIHILATION", quote: `A STRANGE GAME. ${moral}` };
+  else if (ruGone)       s.outcome = { kind: "us", title: "USA VICTORIOUS", quote: moral };
+  else if (usGone)       s.outcome = { kind: "ru", title: "USSR VICTORIOUS", quote: moral };
+  else if (noSources)    s.outcome = { kind: "stalemate", title: "ARSENALS EXPENDED. STALEMATE.", quote: moral };
+  else if (deescalated)  s.outcome = { kind: "peace", title: "DEFCON 5. PEACE.", quote: moral };
 
   if (s.outcome) {
     s.phase = "gameover";
@@ -2432,8 +2502,9 @@ function WOPR({ onBack }) {
     );
   }
 
+  const newSimulation = () => setState(wopr_initState());
   const primary = phase === "intro" ? [<><TrefoilIcon />Initiate Simulation</>, startGame]
-    : phase === "gameover" ? [<><ReplayIcon active />New Simulation</>, () => setState(wopr_initState())]
+    : phase === "gameover" ? [<><ReplayIcon active />New Simulation</>, newSimulation]
     : launching ? [ownLaunches.length ? `✓ Launch ${ownLaunches.length}` : "Hold Fire", confirmPhase]
     : intercepting ? ["✓ Confirm Intercepts", confirmPhase]
     : battle?.script ? ["Skip ▸▸", () => setState(battle.next)] : null;
@@ -2473,6 +2544,17 @@ function WOPR({ onBack }) {
             ))}
           </div>
         </>}
+        {/* Nobody celebrates a nuclear war. Only a peace that came before anyone died gets confetti. */}
+        {phase === "gameover" && <GameOver theme={theme} onAgain={newSimulation} againLabel="New War" viewLabel="See Globe" result={{
+          pieces: [state.outcome.kind], title: state.outcome.title, celebrate: state.outcome.kind === "peace" && ["us", "ru"].every(s => !wopr_totalCasualties(state, s)),
+          color: { us: WOPR_C.usaCol, ru: WOPR_C.ussrCol, ruin: "#ff5a4a", stalemate: WOPR_C.amber, peace: WOPR_C.hot }[state.outcome.kind],
+          detail: <>
+            <div style={{ color: WOPR_C.amber, marginBottom: 6 }}>{state.outcome.quote}</div>
+            {["us", "ru"].map(s => <div key={s} style={{ fontSize: 12 }}>
+              <strong style={{ color: WOPR_SIDES[s].color }}>{WOPR_SIDES[s].label}</strong> {wopr_aliveCities(state, s).length}/{state[s].cities.length} cities, {wopr_totalCasualties(state, s).toFixed(1)}M dead
+            </div>)}
+          </>,
+        }} />}
       </div>
 
       <div style={{

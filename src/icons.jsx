@@ -90,7 +90,7 @@ function connectFour() {
 
 // Blue runs out of safe edges and gives red a chain of all four boxes.
 function dotsAndBoxes() {
-  const s = scene(8.5), at = i => 10 + i * 22, RED = "#e05252", BLUE = "#4a9eed";
+  const s = scene(8.5), at = i => 10 + i * 22, RED = "#ff5c5c", BLUE = "#3fa0ff";
   const edges = [["h", 0, 0], ["v", 1, 2], ["v", 0, 1], ["h", 2, 1], ["h", 2, 0], ["v", 0, 2], ["v", 1, 0], ["v", 0, 0], ["h", 1, 0], ["v", 1, 1], ["h", 1, 1], ["h", 0, 1]];
   const boxes = { 8: [0, 0], 9: [1, 0], 10: [1, 1], 11: [0, 1] };   // the move that closes each box
   const time = i => i * 0.42;
@@ -276,6 +276,73 @@ export function UnitIcon({ kind, color, size = 30 }) {
     <svg width={size} height={size} viewBox="-13 -13 26 26" aria-hidden="true" fill="currentColor" style={{ flexShrink: 0, color, overflow: "hidden" }}>
       {UNIT_ART[kind]}
     </svg>
+  );
+}
+
+// ─── Endings ──────────────────────────────────────────────────────────────────
+const rays = keyframes(24, [[0, "transform:rotate(0deg)"], [100, "transform:rotate(360deg)"]]);
+const land = keyframes(0.7, [[0, "transform:scale(0) rotate(-40deg)"], [100, "transform:none"]], "cubic-bezier(.3,1.6,.5,1)");
+const arrive = keyframes(0.35, [[0, "opacity:0;transform:translateY(-14px)"], [100, "opacity:1;transform:none"]], "ease-out");
+const sketch = keyframes(0.5, [[0, `${DRAW[0]};opacity:1`], [100, DRAW[1]]], "ease-out");
+const falls = [-50, 30, 70].map(x => keyframes(2.8, [[0, "top:-4%;opacity:1;transform:none"], [75, "opacity:1"], [100, `top:104%;opacity:0;transform:translateX(${x}px) rotate(${x * 12}deg)`]], "cubic-bezier(.3,.2,.7,1)"));
+
+export const ONCE = { "--plays": 1 };
+export const ARRIVE = arrive;
+
+// A line drawn once across the winning cells.
+export const WinLine = ({ d, width }) => (
+  <path {...line} d={d} stroke="#fff" strokeWidth={width} className={sketch} style={{ ...ONCE, pointerEvents: "none" }} />
+);
+
+const mark = {
+  X: <path d="M-13 -13L13 13M13 -13L-13 13" stroke="#4ade80" strokeWidth={8} strokeLinecap="round" />,
+  O: <circle r={14} fill="none" stroke="#f87171" strokeWidth={8} />,
+  R: <><circle r={18} fill="#ef4444" /><circle r={12.5} fill="none" stroke="#fca5a5" strokeWidth={2} opacity={0.7} /></>,
+  Y: <><circle r={18} fill="#eab308" /><circle r={12.5} fill="none" stroke="#fde68a" strokeWidth={2} opacity={0.8} /></>,
+  P1: <Box color="#ff5c5c" />,
+  P2: <Box color="#3fa0ff" />,
+  B: <><circle r={18} fill="#1a1008" stroke="#c8a96e" strokeWidth={2} /><ellipse cx={-6} cy={-7} rx={6} ry={4} fill="#fff" opacity={0.25} /></>,
+  W: <><circle r={18} fill="#f0e8d0" stroke="#b0a080" strokeWidth={1.5} /><ellipse cx={-6} cy={-7} rx={6} ry={4} fill="#fff" opacity={0.8} /></>,
+  // The war game's outcomes. The tic-tac-toe board nobody can win is how WOPR learned the lesson.
+  us: <path d={MINI_US} transform="scale(1.7) translate(-24.5 -37)" fill="#0e8a35" stroke="#00ff41" strokeWidth={0.8} strokeLinejoin="round" />,
+  ru: <path d={MINI_USSR} transform="scale(1.45) translate(-34 -17)" fill="#9a3569" stroke="#ff66aa" strokeWidth={0.9} strokeLinejoin="round" />,
+  ruin: <g transform="scale(2)" fill="#ff3030"><circle r={1.9} />{[0, 120, 240].map(a => <path key={a} d="M-1.5 -2.6L-5 -8.66A10 10 0 0 1 5 -8.66L1.5 -2.6A3 3 0 0 0 -1.5 -2.6Z" transform={`rotate(${a})`} />)}</g>,
+  stalemate: <g fill="none" stroke="#ffaa00" strokeWidth={2.5} strokeLinecap="round">
+    <path d="M-6 -18V18M6 -18V18M-18 -6H18M-18 6H18" opacity={0.6} />
+    {[..."XOXXOOOXX"].map((m, i) => <g key={i} transform={`translate(${(i % 3) * 12 - 12} ${Math.floor(i / 3) * 12 - 12})`}>{m === "X" ? <path d="M-3 -3L3 3M3 -3L-3 3" /> : <circle r={3.2} />}</g>)}
+  </g>,
+  peace: <path d="M0 -17V17M0 0L-12 12M0 0L12 12M17 0A17 17 0 1 1 -17 0A17 17 0 1 1 17 0" fill="none" stroke="#00ff41" strokeWidth={4} />,
+};
+function Box({ color }) {
+  return <><rect x={-13} y={-13} width={26} height={26} fill="#111009" /><rect x={-13} y={-13} width={26} height={26} fill={color} fillOpacity={0.5} stroke={color} strokeWidth={5} />
+    {[[-13, -13], [13, -13], [-13, 13], [13, 13]].map(([x, y]) => <circle key={`${x},${y}`} cx={x} cy={y} r={5} fill="#f4e8cb" />)}</>;
+}
+
+// The winner's own piece, with light behind it when there is something to celebrate. A draw shows both.
+export function Emblem({ pieces, color, celebrate, size }) {
+  return (
+    <svg width={size} height={size} viewBox="-32 -32 64 64" aria-hidden="true" style={{ display: "block", flexShrink: 0 }}>
+      {celebrate && <g className={rays} fill={color} opacity={0.35}>
+        {Array.from({ length: 12 }, (_, i) => <path key={i} d="M0 0L-4 -32H4Z" transform={`rotate(${i * 30})`} />)}
+      </g>}
+      <g className={land} style={ONCE}>
+        {pieces.map((p, i) => <g key={p} transform={pieces.length > 1 ? `translate(${i * 30 - 15} 0) scale(.7)` : undefined}>{mark[p]}</g>)}
+      </g>
+    </svg>
+  );
+}
+
+// Falls once. Invisible when still, so reduced motion simply has none.
+export function Confetti({ color }) {
+  return (
+    <div aria-hidden="true" style={{ position: "absolute", inset: 0, overflow: "hidden", pointerEvents: "none", ...ONCE }}>
+      {Array.from({ length: 36 }, (_, i) => (
+        <span key={i} className={falls[i % 3]} style={{
+          position: "absolute", top: 0, left: `${(i * 37) % 100}%`, width: 6 + (i % 3) * 2, height: 11, opacity: 0,
+          background: [color, "#fff", color, "#ffd54a"][i % 4], animationDelay: `${(i * 0.13) % 1.4}s`,
+        }} />
+      ))}
+    </div>
   );
 }
 
