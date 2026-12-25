@@ -22,7 +22,6 @@ const PALETTE = {
   hot: "#00ff41", red: "#ff3030", amber: "#ffaa00", ink: "#000900", pale: "#d8ffe0",
   us: "#00ff41", ru: "#ff66aa",
   silo: "#ff8c00", siloDim: "#5a3000",
-  sub: "#3aa0ff", subDim: "#1c4060",
   bomber: "#ffdd00", bomberDim: "#5a4a00",
 };
 
@@ -103,9 +102,6 @@ const LAYERS = [
   { rings: US_RINGS, fill: "#0a4a1e", stroke: "#00d43a", width: 1.3, glow: "rgba(0,255,65,0.16)" },
   { rings: USSR_RINGS, fill: "#421a33", stroke: "#e2588f", width: 1.3, glow: "rgba(255,102,170,0.16)" },
 ];
-export function isOnHomeSoil(side, lat, lon) {
-  return (side === "us" ? US_RINGS : USSR_RINGS).some(r => ringContains(r, lon, lat));
-}
 
 const GRATICULE = [];
 for (let lon = -180; lon < 180; lon += 15) {
@@ -149,6 +145,15 @@ function makeFlak(flight, outcome) {
   });
 }
 
+// Until it fires, a submarine circles its patrol station: a slow loop about 5° across, so the
+// marker never strays far from the position the odds are worked out from.
+const PATROL_MS = 48000;
+const onPatrol = site => site.kind === "sub" && !site.launched;
+function patrolSpot(site, now) {
+  const a = (now / PATROL_MS) * 2 * Math.PI + site.lon;   // the longitude just staggers the boats
+  return { lat: site.lat + 1.2 * Math.sin(a), lon: site.lon + (2.4 * Math.cos(a)) / Math.cos(site.lat * RAD) };
+}
+
 // A submarine's run from its patrol station through sea waypoints to its firing point.
 function makeVoyage(from, route, color) {
   const pts = [from, ...route].map(p => toVec(p.lat, p.lon)), marks = [0];
@@ -169,7 +174,7 @@ export function scheduleStrikes(list) {
   const strikes = list.map((s, i) => {
     let from = s.from, delay = 250 + i * gap;
     if (s.route) {
-      if (!voyages.has(s.sourceId)) voyages.set(s.sourceId, makeVoyage(s.from, s.route, s.color));
+      if (!voyages.has(s.sourceId)) voyages.set(s.sourceId, makeVoyage(onPatrol(s.from) ? patrolSpot(s.from, performance.now()) : s.from, s.route, s.color));
       const v = voyages.get(s.sourceId);
       from = s.route.at(-1);
       delay = v.start + v.dur + 200 + 300 * v.shots++;
@@ -474,7 +479,7 @@ function createGlobe(canvas, callbacks) {
     ctx.translate(p.x, p.y); ctx.rotate(turn); ctx.scale(flip, 1);
     ctx.globalAlpha = alpha;
     poly(0, 0, size, UNIT_SHAPES[kind]);
-    ctx.fillStyle = PALETTE[kind]; ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 1;
+    ctx.fillStyle = PALETTE[kind] || color; ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 1;
     ctx.fill(); ctx.stroke();
     ctx.restore();
   }
@@ -518,7 +523,8 @@ function createGlobe(canvas, callbacks) {
           ctx.fillRect(p.x + (k - (site.interceptors - 1) / 2) * 4.4 * s - 1.2, p.y - 9.5 * s, 2.4, 2.4);
         }
       } else {
-        ctx.fillStyle = PALETTE[site.kind + (spent ? "Dim" : "")];
+        if (onPatrol(site) && !calm.matches) drawWake(site, now);
+        ctx.fillStyle = site.kind === "sub" ? PALETTE[site.side] : PALETTE[site.kind + (spent ? "Dim" : "")];
         ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 1;
         poly(p.x, p.y, s, UNIT_SHAPES[site.kind]); ctx.fill(); ctx.stroke();
       }
@@ -537,6 +543,20 @@ function createGlobe(canvas, callbacks) {
     drawLabels(spots, s);
     return spots;
   }
+  function drawWake(site, now) {
+    ctx.strokeStyle = PALETTE[site.side]; ctx.lineWidth = 1.3;
+    for (let b = 0; b < 4; b++) {
+      ctx.globalAlpha = 0.1 * (b + 1);
+      ctx.beginPath();
+      let pen = false;
+      for (let i = 0; i <= 3; i++) {
+        const s = patrolSpot(site, now - 9000 * (1 - (b + i / 3) / 4));
+        pen = plot(project(toVec(s.lat, s.lon)), pen);
+      }
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
   // Names appear once zoomed in, biggest cities first, skipping any that would overlap.
   function drawLabels(spots, s) {
     const zoomed = cam.zoom > 1.25;
@@ -547,14 +567,14 @@ function createGlobe(canvas, callbacks) {
       const must = site.id === hover || site.selected;
       if (!must && !zoomed && !(dead && site.casualties)) continue;
       const label = dead && site.casualties ? `${zoomed ? site.name + " " : ""}−${site.casualties.toFixed(1)}M`
-        : must && site.kind !== "city" ? `${site.name} ${{ silo: "SILO", sub: "SSBN", bomber: "BOMBER" }[site.kind]}` : site.name;
+        : must ? `${site.name}${{ silo: " SILO", sub: " SSBN" }[site.kind] || ""}` : site.name;
       const size = R > 420 ? 11 : 9, w = label.length * size * 0.61, gap = 9 * s + 2;
       const slots = [[p.x + gap, p.y + 3], [p.x - gap - w, p.y + 3], [p.x - w / 2, p.y + 16 * s + 3], [p.x - w / 2, p.y - 13 * s]];
       const free = slots.find(([x, y]) => x > 2 && x + w < W - 2 && !taken.some(b => x < b[2] && x + w > b[0] && y - 8 < b[3] && y + 2 > b[1]));
       const at = free || (must ? slots[p.x + gap + w < W ? 0 : 1] : null);
       if (!at) continue;
       taken.push([at[0], at[1] - 8, at[0] + w, at[1] + 2]);
-      text(label, at[0], at[1], dead ? "#ff7a6a" : must ? "#ffffff" : site.kind === "city" ? PALETTE[site.side] : PALETTE[site.kind], size, "left");
+      text(label, at[0], at[1], dead ? "#ff7a6a" : must ? "#ffffff" : PALETTE[site.kind] || PALETTE[site.side], size, "left");
     }
   }
 
@@ -686,6 +706,16 @@ function createGlobe(canvas, callbacks) {
     }
   }
 
+  // Submarines drift, and the orders drawn from them follow.
+  function movePatrols(t) {
+    scene.sites.forEach((s, i) => {
+      if (!onPatrol(s)) return;
+      const at = patrolSpot(s, t);
+      siteVecs[i] = toVec(at.lat, at.lon);
+    });
+    scene.arcs.forEach((a, i) => { if (onPatrol(a.from)) arcFlights[i] = makeFlight(patrolSpot(a.from, t), a.to, a.kind, a.variant); });
+  }
+
   // ── Frame ──
   function frame(now) {
     raf = requestAnimationFrame(frame);
@@ -695,6 +725,7 @@ function createGlobe(canvas, callbacks) {
     const dt = Math.min(0.1, (now - last) / 1000);
     last = now;
     stepCamera(now, dt);
+    movePatrols(calm.matches ? 0 : now);
     let elapsed = 0;
     const downed = new Set(), away = new Set();   // destroyed so far, and units under way
     if (battle) {

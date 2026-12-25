@@ -238,7 +238,7 @@ The most mechanically rich game. WarGames-themed CRT-green aesthetic. Models the
 - **Strikes** play for about 4–8 seconds, longest when bombers or subs are involved. SKIP jumps to the result. The look started from the WOPR animation on awrylabs.com.
   - **Missiles**: trail and warhead, interceptors climbing to meet it, then a burst in the air or two shockwaves along the ground.
   - **Bombers** fly the whole way as aircraft. Over the last fifth of the run, guns near the target put up tracers and flak (`makeFlak`). Then the bomb lands and they fly on, or they go down trailing smoke.
-  - **Submarines** sail from their patrol position to a firing point off the enemy coast, then launch (`makeVoyage`). Each patrol zone has a `route` of sea waypoints in `WOPR_SUB_ZONES`, so nothing cuts across land (the Turkish straits are too narrow for this map to show). **This is for show**: ranges and intercept odds use the patrol position, where the order was given. A sub that has fired stays at its firing point.
+  - **Submarines** circle a patrol station in the open ocean (`patrolSpot`, a loop about 5° across every 48 seconds) until they're ordered to fire. Then they sail to a firing point off the enemy coast, then launch (`makeVoyage`). Each patrol zone has a `route` of sea waypoints in `WOPR_SUB_ZONES`, so nothing cuts across land (the Turkish straits are too narrow for this map to show). **This is for show**: ranges and intercept odds use the centre of the patrol station, where the order was given. A sub that has fired stays at its firing point.
 - **Silhouettes** live in `UNIT_SHAPES` and are shared by the globe and the panel's glyphs.
 - **`prefers-reduced-motion`** turns off spin, sway, camera flights and the strike sequence, including the intro's looping one.
 - The canvas is not reachable by keyboard or screen reader, so **every action also exists as a button in the panel**. Keep it that way.
@@ -249,11 +249,18 @@ Each side has THREE distinct platform types. Counts AND positions are **randomiz
 
 | Platform | Count/side | Position | Missiles each | Targetable? | Interceptable? | Per-round limit |
 |---|---|---|---|---|---|---|
-| Silo (ICBM) | 5–8 | random subset of real-world ICBM bases | 2 | YES (a hit silo can't fire, even that round) | YES | up to 2 missiles |
-| SSBN (sub) | 1–3 | random point in a named patrol zone | 2 | NO | YES | up to 2 missiles |
-| Bomber | 2–4 | random inland base, clear of other sites | 1 | NO | NO | 1 sortie |
+| Silo (ICBM) | 5–8 | random subset of the real 1983 ICBM bases (9 USA, 14 USSR) | 2 | YES (a hit silo can't fire, even that round) | YES | up to 2 missiles |
+| SSBN (sub) | 1–3 | random station in an open-ocean patrol zone | 2 | NO | YES | up to 2 missiles |
+| Bomber | 2–4 | random subset of real bomber bases (11 USA, 6 USSR), skipping any within 150 km of a silo in play | 1 | NO | NO | 1 sortie |
 
-Sub zones: Pacific, Atlantic and Gulf for the USA; Barents Sea (Northern Fleet), Sea of Okhotsk (Pacific Fleet) and Black Sea for the USSR. Because positions vary, **distances vary per game**, and so do the distance-based odds below.
+**The arsenals are those of 1983**, the year of WarGames and of the USSR on the map:
+
+- **USA silos** are all nine bases still on alert that year: six Minuteman wings and the last three Titan II wings (Davis-Monthan, McConnell, Little Rock).
+- **USSR silos** are fourteen of its silo-based missile divisions, including those in Ukraine and Kazakhstan.
+- **Bombers** are named for the base and what flew from it, such as LORING B-52 or DOLON TU-95.
+- **Sub zones** are the North Atlantic, Mediterranean and North Pacific for the USA; Mid-Atlantic, Sargasso Sea and East Pacific for the USSR. Real patrol areas were secret, so these are plausible waters, not records.
+
+Subs start far closer to the enemy than silos do, so their missiles are the hardest to stop (about 40–45% per interceptor, against about 60% for a silo's). Because positions vary, **distances vary per game**, and so do the distance-based odds below.
 
 Each side starts with 14 to 26 missiles and sorties. After firing, a source is `launched: true` and out for the rest of the game.
 
@@ -263,9 +270,8 @@ The randomization makes every game's arsenal and distances different. Both arsen
 
 Distinct colors for at-a-glance unit identification regardless of side:
 
-- **Cities**: side color — green (USA `#00ff41`) or pink (USSR `#ff66aa`)
+- **Cities and SSBNs**: side color — green (USA `#00ff41`) or pink (USSR `#ff66aa`)
 - **Silos**: orange `#ff8c00` (everyone)
-- **SSBNs**: blue `#3aa0ff` (everyone)
 - **Bombers**: gold `#ffdd00` (everyone)
 - **Destroyed**: red `#ff3030` overlay/marker
 - **Selected**: hot phosphor `#00ff41` glow ring
@@ -274,7 +280,7 @@ USSR cities are deliberately PINK rather than amber to avoid clashing with silo 
 
 ### 9.4 Cities
 
-10 per side at approximate real lat/lon. Each starts with:
+10 per side at real lat/lon. Each starts with:
 - `alive: true`
 - `interceptors`: **randomized per city per side** — 1 (25%), 2 (50%), or 3 (25%). 2 is most common.
 - `casualties: 0` (only set when destroyed)
@@ -357,7 +363,7 @@ distNorm   = clamp(0..1, (great-circle km − 6500) / 7000)
 chance     = 0.40 + 0.50 × distNorm + 0.05 × sameRegion
 ```
 
-In play this is roughly **40% to 80%**, because the longest shot on the map is about 11,400 km. Multiple interceptors stack: N independent rolls give a combined stop chance of `1 − (1 − p)^N`.
+In play this is roughly **40% to 80%**, because the longest shot on the map is about 11,300 km. Multiple interceptors stack: N independent rolls give a combined stop chance of `1 − (1 − p)^N`.
 
 **Intercept cap**: `max(0, sideMax − own_launches × 3)` per round, where `sideMax` is this side's total starting interceptors. Heavy offense buys lighter defense. The panel shows the smaller of this cap and what your living cities still hold (`wopr_usableInterceptors`).
 

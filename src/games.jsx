@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
-import { Globe, UNIT_SHAPES, scheduleStrikes, greatCircleKm, isOnHomeSoil } from "./globe.jsx";
+import { Globe, UNIT_SHAPES, scheduleStrikes, greatCircleKm } from "./globe.jsx";
 import { GameIcon, ModeIcon, LevelIcon, ReplayIcon, TrefoilIcon, UnitIcon, Thinking, Cursor, Emblem, Confetti, WinLine, PULSE, ARRIVE, ONCE } from "./icons.jsx";
 
 // ─── Shared constants ──────────────────────────────────────────────────────────
@@ -159,10 +159,10 @@ function GameOver({ theme, result, onAgain, againLabel = "Play Again", viewLabel
       {celebrate && <Confetti color={color} />}
       <div className={ARRIVE} style={{
         ...ONCE, position: "relative", width: "min(360px, 94%)", maxHeight: "100%", overflowY: "auto", fontFamily: MONO,
-        display: "flex", flexDirection: "column", alignItems: "center", gap: compact ? 6 : 10, padding: compact ? 10 : 16, textAlign: "center",
+        display: "flex", flexDirection: "column", alignItems: "center", gap: compact ? 4 : 10, padding: compact ? 8 : 16, textAlign: "center",
         background: `${theme.bg}f2`, border: `3px solid ${color}`, borderRadius: 8, boxShadow: `0 0 36px ${color}66`,
       }}>
-        <Emblem pieces={pieces} color={color} celebrate={celebrate} size={compact ? 64 : 104} />
+        <Emblem pieces={pieces} color={color} celebrate={celebrate} size={compact ? 52 : 104} />
         <div style={{ fontSize: compact ? 22 : "clamp(24px, 6.5vw, 32px)", lineHeight: 1.1, fontWeight: "bold", letterSpacing: "0.06em", color, textTransform: "uppercase", textShadow: `0 0 14px ${color}88` }}>{title}</div>
         <div style={{ fontSize: 13, lineHeight: 1.4, color: "#fff" }}>{detail}</div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, width: "100%", marginTop: 4 }}>
@@ -1506,14 +1506,15 @@ const WOPR_C = {
   usaCol: "#00ff41", ussrCol: "#ff66aa",
   // 8-bit palette accents for launch platforms, distinct from the side colors.
   siloCol:   "#ff8c00",
-  subCol:    "#3aa0ff",
   bomberCol: "#ffdd00",
+  autoCol:   "#3aa0ff",
 };
 const WOPR_SIDES = {
   us: { label: "USA",  color: WOPR_C.usaCol,  home: { lat: 39, lon: -97 } },
   ru: { label: "USSR", color: WOPR_C.ussrCol, home: { lat: 57, lon: 88 } },
 };
-const WOPR_KIND_COLOR = { silo: WOPR_C.siloCol, sub: WOPR_C.subCol, bomber: WOPR_C.bomberCol };
+// Cities and submarines wear their country's color.
+const wopr_kindColor = (kind, side) => ({ silo: WOPR_C.siloCol, bomber: WOPR_C.bomberCol })[kind] || WOPR_SIDES[side].color;
 
 // Great-circle distance, normalized to 0..1 for the odds formulas below.
 // Closer launches give defenders less reaction time → harder to intercept.
@@ -1521,7 +1522,7 @@ const WOPR_KIND_COLOR = { silo: WOPR_C.siloCol, sub: WOPR_C.subCol, bomber: WOPR
 const WOPR_KM_MIN = 6500;
 const WOPR_KM_MAX = 13500;
 
-// Cities, bases and silo fields at their real positions.
+// Cities, bases and silo fields at their real positions. The arsenals are those of 1983, the year of WarGames.
 const WOPR_RU_CITIES = [
   { id:"mow", name:"MOSCOW",         pop:12.5, lat:55.8, lon:37.6,  region:"west"    },
   { id:"spb", name:"ST PETERSBURG",  pop:5.4,  lat:59.9, lon:30.3,  region:"west"    },
@@ -1549,52 +1550,76 @@ const WOPR_US_CITIES = [
 ];
 
 const WOPR_RU_SILOS = [
-  { id:"rs1", name:"KOZELSK",        lat:54.0, lon:35.8,  region:"west"    },
-  { id:"rs2", name:"VYPOLZOVO",      lat:57.9, lon:33.6,  region:"west"    },
-  { id:"rs3", name:"TATISHCHEVO",    lat:51.7, lon:45.6,  region:"west"    },
-  { id:"rs4", name:"DOMBAROVSKY",    lat:50.8, lon:59.5,  region:"central" },
-  { id:"rs5", name:"KARTALY",        lat:53.0, lon:60.7,  region:"central" },
-  { id:"rs6", name:"ALEYSK",         lat:52.5, lon:82.8,  region:"east"    },
-  { id:"rs7", name:"IRKUTSK",        lat:52.3, lon:104.3, region:"east"    },
-  { id:"rs8", name:"KHABAROVSK",     lat:48.5, lon:135.1, region:"east"    },
+  { id:"rs1",  name:"KOZELSK",       lat:54.0, lon:35.8,  region:"west"    },
+  { id:"rs2",  name:"VYPOLZOVO",     lat:57.9, lon:33.6,  region:"west"    },
+  { id:"rs3",  name:"KOSTROMA",      lat:57.8, lon:40.9,  region:"west"    },
+  { id:"rs4",  name:"TATISHCHEVO",   lat:51.7, lon:45.6,  region:"west"    },
+  { id:"rs5",  name:"PERVOMAYSK",    lat:48.0, lon:30.9,  region:"west"    },
+  { id:"rs6",  name:"KHMELNITSKY",   lat:49.4, lon:27.0,  region:"west"    },
+  { id:"rs7",  name:"DOMBAROVSKY",   lat:51.1, lon:59.8,  region:"central" },
+  { id:"rs8",  name:"KARTALY",       lat:53.1, lon:60.7,  region:"central" },
+  { id:"rs9",  name:"DERZHAVINSK",   lat:51.1, lon:66.3,  region:"central" },
+  { id:"rs10", name:"ALEYSK",        lat:52.5, lon:82.8,  region:"east"    },
+  { id:"rs11", name:"ZHANGIZ-TOBE",  lat:49.2, lon:81.2,  region:"east"    },
+  { id:"rs12", name:"UZHUR",         lat:55.3, lon:89.8,  region:"east"    },
+  { id:"rs13", name:"DROVYANAYA",    lat:51.6, lon:113.0, region:"east"    },
+  { id:"rs14", name:"SVOBODNY",      lat:51.4, lon:128.1, region:"east"    },
 ];
 
+// All nine: six Minuteman wings, and the last three Titan II wings.
 const WOPR_US_SILOS = [
   { id:"ss1", name:"MALMSTROM",      lat:47.5, lon:-111.2, region:"central" },
-  { id:"ss2", name:"FAIRCHILD",      lat:47.6, lon:-117.7, region:"west"    },
+  { id:"ss2", name:"ELLSWORTH",      lat:44.1, lon:-103.1, region:"central" },
   { id:"ss3", name:"MINOT",          lat:48.4, lon:-101.4, region:"central" },
-  { id:"ss4", name:"FE WARREN",      lat:41.1, lon:-104.9, region:"west"    },
-  { id:"ss5", name:"WHITEMAN",       lat:38.7, lon:-93.5,  region:"central" },
-  { id:"ss6", name:"VANDENBERG",     lat:34.7, lon:-120.6, region:"west"    },
-  { id:"ss7", name:"PLATTSBURGH",    lat:44.7, lon:-73.5,  region:"east"    },
-  { id:"ss8", name:"ROBINS",         lat:32.6, lon:-83.6,  region:"south"   },
+  { id:"ss4", name:"GRAND FORKS",    lat:48.0, lon:-97.4,  region:"central" },
+  { id:"ss5", name:"FE WARREN",      lat:41.1, lon:-104.9, region:"west"    },
+  { id:"ss6", name:"WHITEMAN",       lat:38.7, lon:-93.5,  region:"central" },
+  { id:"ss7", name:"DAVIS-MONTHAN",  lat:32.2, lon:-110.9, region:"west"    },
+  { id:"ss8", name:"MCCONNELL",      lat:37.6, lon:-97.3,  region:"central" },
+  { id:"ss9", name:"LITTLE ROCK",    lat:34.9, lon:-92.2,  region:"south"   },
 ];
 
-// Submarines patrol a random spot inside the waters they are named for, and bombers sit at a
-// random inland base, so distances (and therefore odds) differ every game.
-// Each sub carries 2 missiles. Each bomber flies 1 sortie per game.
-// `route` is the sea lane a sub takes to its firing point off the enemy coast, as [lat, lon].
-// It is for show: odds come from the patrol position, where the order was given.
-const WOPR_MED = [[36, -9], [35.9, -5.6], [36.4, -2], [37.6, 4], [37.6, 10.4], [36, 16], [36, 22.6], [37.6, 24.8], [39.8, 25.4], [40.7, 27.8], [41.5, 29.3]];
-const WOPR_SUB_ZONES = {
+// Bomber bases, named with what flew from them.
+const WOPR_BOMBER_BASES = {
   us: [
-    { name: "PACIFIC",  lat: [30, 44], lon: [-133, -127], route: [[47, -160], [49, 175], [50.5, 161]] },
-    { name: "ATLANTIC", lat: [29, 35], lon: [-74, -66],   route: [[45, -40], [60, -16], [69, 5], [72.5, 22], [71, 38]] },
-    { name: "GULF",     lat: [25, 28], lon: [-94, -86],   route: [[24.2, -83.5], [24, -81], [27.5, -79.2], [33, -60], ...WOPR_MED, [43.8, 33.5]] },
+    { name:"LORING B-52",        lat:47.0, lon:-67.9  },
+    { name:"PEASE FB-111",       lat:43.1, lon:-70.8  },
+    { name:"PLATTSBURGH FB-111", lat:44.7, lon:-73.5  },
+    { name:"GRIFFISS B-52",      lat:43.2, lon:-75.4  },
+    { name:"WURTSMITH B-52",     lat:44.5, lon:-83.4  },
+    { name:"SAWYER B-52",        lat:46.4, lon:-87.4  },
+    { name:"BLYTHEVILLE B-52",   lat:36.0, lon:-89.9  },
+    { name:"BARKSDALE B-52",     lat:32.5, lon:-93.7  },
+    { name:"DYESS B-52",         lat:32.4, lon:-99.9  },
+    { name:"FAIRCHILD B-52",     lat:47.6, lon:-117.7 },
+    { name:"CASTLE B-52",        lat:37.4, lon:-120.6 },
   ],
   ru: [
-    { name: "NORTHERN FLEET", lat: [70, 74],     lon: [36, 50],   route: [[72.5, 22], [69, 5], [60, -16], [46, -44], [39, -70]] },
-    { name: "PACIFIC FLEET",  lat: [49, 55],     lon: [145, 151], route: [[48.3, 153.5], [48, 175], [46, -160], [40, -127]] },
-    { name: "BLACK SEA FLT",  lat: [42.6, 43.8], lon: [31, 37],   route: [...[...WOPR_MED].reverse(), [33, -40], [32.5, -75]] },
+    { name:"UZIN TU-95",         lat:49.8, lon:30.4   },
+    { name:"MOZDOK TU-95",       lat:43.8, lon:44.6   },
+    { name:"ENGELS 3M",          lat:51.5, lon:46.2   },
+    { name:"DOLON TU-95",        lat:50.5, lon:79.2   },
+    { name:"BELAYA TU-22M",      lat:52.9, lon:103.6  },
+    { name:"UKRAINKA TU-95",     lat:51.2, lon:128.4  },
   ],
 };
-const WOPR_BOMBER_ZONES = {
-  us: { lat: [31, 47], lon: [-120, -80] },
-  ru: { lat: [50, 66], lon: [32, 130] },
-};
-const WOPR_BOMBER_NAMES = {
-  us: ["B-52", "B-1", "B-2", "B-21"],
-  ru: ["TU-95", "TU-160", "TU-22", "TU-95MS"],
+
+// Submarines patrol the open ocean, within reach of the other side. Each game picks a random station
+// inside the zone, and the globe draws the boat circling it, so keep zones 3° clear of land.
+// Real patrol areas were secret; these are plausible waters, not records.
+// `route` is the sea lane a sub takes to its firing point off the enemy coast, as [lat, lon].
+// It is for show: odds come from the patrol station, where the order was given.
+const WOPR_SUB_ZONES = {
+  us: [
+    { name: "NORTH ATLANTIC", lat: [50, 55], lon: [-36, -26],   route: [[60, -16], [69, 5], [72.5, 22], [71, 38]] },
+    { name: "MEDITERRANEAN",  lat: [35, 35.8], lon: [17.8, 18.4], route: [[35.7, 23], [37.4, 24.8], [39.8, 25.4], [40.7, 27.8], [41.5, 29.3], [43.8, 33.5]] },
+    { name: "NORTH PACIFIC",  lat: [40, 46], lon: [165, 176],   route: [[50.5, 161]] },
+  ],
+  ru: [
+    { name: "MID-ATLANTIC",   lat: [38, 43], lon: [-46, -34],   route: [[39, -70]] },
+    { name: "SARGASSO SEA",   lat: [26, 31], lon: [-61, -52],   route: [[32.5, -75]] },
+    { name: "EAST PACIFIC",   lat: [33, 41], lon: [-155, -143], route: [[40, -127]] },
+  ],
 };
 
 // ── Personalities (REFERENCE §9.7) ──────────────────────────────────────────────────
@@ -1642,7 +1667,7 @@ function wopr_distNorm(km) {
   return Math.max(0, Math.min(1, (km - WOPR_KM_MIN) / (WOPR_KM_MAX - WOPR_KM_MIN)));
 }
 // Intercept chance — distance + region. Closer = harder (less warning).
-// 40% to 95% by formula, about 80% at most on this map (the longest shot is ~11,400 km).
+// 40% to 95% by formula, about 80% at most on this map (the longest shot is ~11,300 km).
 function wopr_interceptChance(defenderCity, source, target) {
   if (!source || !target) return 0.6; // safe fallback
   const dn = wopr_distNorm(greatCircleKm(source, target));
@@ -1686,19 +1711,11 @@ function wopr_genSubs(side, n) {
 const wopr_subRoute = (side, sub) =>
   WOPR_SUB_ZONES[side].find(zone => zone.name === sub.name).route.map(([lat, lon]) => ({ lat, lon }));
 
-// Bombers: random inland bases, kept clear of existing sites so markers stay tappable.
-function wopr_genBombers(side, n, occupied) {
-  const zone = WOPR_BOMBER_ZONES[side], placed = [];
-  for (let i = 0; i < n; i++) {
-    let spot, clear = 400;                                  // km to the nearest other site
-    do {
-      spot = { lat: wopr_uniform(zone.lat), lon: wopr_uniform(zone.lon) };
-      clear -= 2;                                           // relax, so this always terminates
-    } while (!isOnHomeSoil(side, spot.lat, spot.lon)
-             || [...occupied, ...placed].some(o => greatCircleKm(o, spot) < clear));
-    placed.push({ id: `${side}_bmb_${i}`, kind: "bomber", name: WOPR_BOMBER_NAMES[side][i], ...spot });
-  }
-  return placed;
+// Bombers: real bases, skipping any that share a marker's space with one of this game's silos.
+function wopr_genBombers(side, n, silos) {
+  return wopr_pickRandomN(WOPR_BOMBER_BASES[side], Infinity)
+    .filter(base => silos.every(silo => greatCircleKm(base, silo) > 150)).slice(0, n)
+    .map((base, i) => ({ ...base, id: `${side}_bmb_${i}`, kind: "bomber" }));
 }
 function wopr_findTarget(state, targetSide, targetId) {
   const side = wopr_getSide(state, targetSide);
@@ -1716,15 +1733,15 @@ function wopr_initState(usMode = "human", ruMode = "human") {
   const makeSource = s => ({ ...s, kind: s.kind || "silo", alive: true, launched: false });
 
   // Per-side independent rolls — each game has a different operational arsenal.
-  // Bounded by the data above (8 silo sites / 3 patrol zones / 4 bomber names per side).
+  // Bounded by the data above (at least 8 silo sites, 3 patrol zones and 4 usable bomber bases a side).
   const usCities = WOPR_US_CITIES.map(makeCity);
   const ruCities = WOPR_RU_CITIES.map(makeCity);
   const usSilos = wopr_pickRandomN(WOPR_US_SILOS, wopr_pickInRange(5, 8)).map(makeSource);
   const ruSilos = wopr_pickRandomN(WOPR_RU_SILOS, wopr_pickInRange(5, 8)).map(makeSource);
   const usSubs  = wopr_genSubs("us", wopr_pickInRange(1, 3)).map(makeSource);
   const ruSubs  = wopr_genSubs("ru", wopr_pickInRange(1, 3)).map(makeSource);
-  const usBmbrs = wopr_genBombers("us", wopr_pickInRange(2, 4), [...usCities, ...usSilos]).map(makeSource);
-  const ruBmbrs = wopr_genBombers("ru", wopr_pickInRange(2, 4), [...ruCities, ...ruSilos]).map(makeSource);
+  const usBmbrs = wopr_genBombers("us", wopr_pickInRange(2, 4), usSilos).map(makeSource);
+  const ruBmbrs = wopr_genBombers("ru", wopr_pickInRange(2, 4), ruSilos).map(makeSource);
   const usMaxInterceptors = usCities.reduce((n, c) => n + c.interceptors, 0);
   const ruMaxInterceptors = ruCities.reduce((n, c) => n + c.interceptors, 0);
 
@@ -2036,9 +2053,9 @@ function WOPR_DefconBar({ level }) {
 }
 
 // Small unit glyph for HTML chrome, matching the shapes drawn on the globe.
-function WOPR_Glyph({ kind, color, size = 14 }) {
+function WOPR_Glyph({ kind, side, size = 12 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 22 22" aria-hidden="true" style={{ flexShrink: 0 }} fill={color || WOPR_KIND_COLOR[kind]}>
+    <svg width={size} height={size} viewBox="0 0 22 22" aria-hidden="true" style={{ flexShrink: 0 }} fill={wopr_kindColor(kind, side)}>
       {kind === "city"   && <circle cx={11} cy={11} r={6} />}
       {UNIT_SHAPES[kind] && <polygon points={UNIT_SHAPES[kind].map(([x, y]) => `${x + 11},${y + 11}`).join(" ")} />}
     </svg>
@@ -2060,9 +2077,9 @@ function WOPR_HelpModal({ onClose }) {
       <div style={{ fontSize: 12, color: WOPR_C.bright, lineHeight: 1.5 }}>{children}</div>
     </div>
   );
-  const unit = (kind, label, desc, color) => (
+  const unit = (kind, label, desc) => (
     <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6 }}>
-      <UnitIcon kind={kind} color={color || WOPR_KIND_COLOR[kind]} />
+      <UnitIcon kind={kind} color={wopr_kindColor(kind, "us")} />
       <span><strong style={{ color: WOPR_C.hot }}>{label}</strong> {desc}</span>
     </div>
   );
@@ -2079,10 +2096,10 @@ function WOPR_HelpModal({ onClose }) {
         <div style={{ color: WOPR_C.hot, fontSize: 14, letterSpacing: "0.2em", fontWeight: "bold", marginBottom: 14 }}>▸ FIELD MANUAL</div>
         {section("THE GLOBE", <>Drag to turn it, pinch or scroll to zoom. Missiles take the short way, which is over the pole.</>)}
         {section("UNITS", <>
-          {unit("city", "CITY", "10 a side, 1–3 interceptors each.", WOPR_C.usaCol)}
-          {unit("silo", "SILO", "5–8 a side, 2 missiles. Hit one and it can't fire, even that round.")}
-          {unit("sub", "SSBN", "1–3 a side, 2 missiles. Can't be targeted. New patrol position each game.")}
-          {unit("bomber", "BOMBER", "2–4 a side, 1 sortie. New base each game.")}
+          {unit("city", "CITY", "10 a side, 1–3 interceptors each.")}
+          {unit("silo", "SILO", "5–8 a side, 2 missiles. Real 1983 missile bases. Hit one and it can't fire, even that round.")}
+          {unit("sub", "SSBN", "1–3 a side, 2 missiles. Can't be targeted. They patrol the open ocean, closer to the enemy than a silo, so their missiles are the hardest to stop.")}
+          {unit("bomber", "BOMBER", "2–4 a side, 1 sortie. Real 1983 bases, drawn at random.")}
         </>)}
         {section("EACH ROUND", <>Both sides launch without seeing the other's orders, both assign interceptors, then everything flies. Shots at silos land first, and a silo that is hit loses its missiles. Holding fire is always an option.</>)}
         {section("INTERCEPTS", <>The farther a missile travels, the easier it is to stop: 40% to 80% per interceptor, slightly better from the same region. Stack up to three on one missile. Every missile you launch costs you three interceptors that round.
@@ -2168,9 +2185,9 @@ function wopr_scriptStrikes(before, strikes) {
 // The intro screen's looping exchange, after the awrylabs.com WOPR animation: missiles both ways,
 // a submarine run from each side, one bomber that gets through and one that doesn't.
 const WOPR_DEMO = scheduleStrikes([
-  ["us", WOPR_US_SILOS[2], WOPR_RU_CITIES[0]], ["ru", WOPR_RU_SILOS[5], WOPR_US_CITIES[1]],
-  ["us", { lat: 32, lon: -70, name: "ATLANTIC" }, WOPR_RU_CITIES[1], "sub"], ["ru", { lat: 43, lon: 34, name: "BLACK SEA FLT" }, WOPR_US_CITIES[0], "sub"],
-  ["us", { lat: 46, lon: -92 }, WOPR_RU_CITIES[4], "bomber"], ["ru", { lat: 60, lon: 45 }, WOPR_US_CITIES[2], "bomber", "shotdown"],
+  ["us", WOPR_US_SILOS[2], WOPR_RU_CITIES[0]], ["ru", WOPR_RU_SILOS[9], WOPR_US_CITIES[1]],
+  ["us", { lat: 52, lon: -30, name: "NORTH ATLANTIC" }, WOPR_RU_CITIES[1], "sub"], ["ru", { lat: 40, lon: -42, name: "MID-ATLANTIC" }, WOPR_US_CITIES[0], "sub"],
+  ["us", WOPR_BOMBER_BASES.us[5], WOPR_RU_CITIES[4], "bomber"], ["ru", WOPR_BOMBER_BASES.ru[2], WOPR_US_CITIES[2], "bomber", "shotdown"],
 ].map(([side, from, to, kind, outcome = "hit"], i) => ({
   from, to, outcome, sourceId: i, color: WOPR_SIDES[side].color,
   kind: kind === "bomber" ? kind : "missile", route: kind === "sub" ? wopr_subRoute(side, from) : undefined,
@@ -2358,7 +2375,7 @@ function WOPR({ onBack }) {
     if (look === "world") return { lat: 70, lon: -97, zoom: 1.04, sway: 7, padTop };
     if (look === "after") return { lat: 70, lon: -97, zoom: 1.04, spin: -4, padTop };
     const s = state[look];
-    return { ...WOPR_SIDES[look].home, fit: [...s.cities, ...s.silos, ...s.subs.filter(x => !x.launched), ...s.bombers], padTop };
+    return { ...WOPR_SIDES[look].home, fit: [...s.cities, ...s.silos, ...s.bombers], padTop };
   }, [look, camera.n, state.gameId, phase === "intro"]);
   useEffect(() => setCamera(c => (c.manual ? { ...c, manual: null } : c)), [phase]);
 
@@ -2366,7 +2383,7 @@ function WOPR({ onBack }) {
   const heading = (text, color = WOPR_C.mid) => (
     <div style={{ fontSize: 11, color, letterSpacing: "0.12em", fontWeight: "bold", margin: "10px 0 5px" }}>{text}</div>
   );
-  const chip = ({ key, kind, color, label, extra, active, disabled, onClick }) => (
+  const chip = ({ key, kind, side, label, extra, active, disabled, onClick }) => (
     <button key={key} onClick={onClick} disabled={disabled} aria-pressed={active} style={{
       display: "inline-flex", alignItems: "center", gap: 5, minHeight: 34, padding: "0 8px",
       background: active ? "rgba(0,255,65,0.18)" : "transparent",
@@ -2374,7 +2391,7 @@ function WOPR({ onBack }) {
       color: disabled ? WOPR_C.faint : active ? "#fff" : WOPR_C.bright, opacity: disabled ? 0.55 : 1,
       fontFamily: MONO, fontSize: 11, fontWeight: "bold", cursor: disabled ? "default" : "pointer",
     }}>
-      <WOPR_Glyph kind={kind} color={color} size={12} />{label}{extra && <span style={{ color: WOPR_C.mid }}>{extra}</span>}
+      <WOPR_Glyph kind={kind} side={side} />{label}{extra && <span style={{ color: WOPR_C.mid }}>{extra}</span>}
     </button>
   );
   const smallButton = (label, onClick, { disabled, aria, color = WOPR_C.hot } = {}) => (
@@ -2409,7 +2426,7 @@ function WOPR({ onBack }) {
         : sources.length ? "PICK A LAUNCHER, ON THE GLOBE OR HERE" : "NOTHING LEFT TO LAUNCH", WOPR_C.hot)}
       {selectedSource && <>
         <div style={wrap}>
-          {targets.map(t => chip({ key: t.id, kind: t.kind, color: t.kind === "city" ? WOPR_SIDES[foe].color : undefined, label: t.name,
+          {targets.map(t => chip({ key: t.id, kind: t.kind, side: foe, label: t.name,
             extra: [t.pop && `${t.pop}M`, ownLaunches.some(l => l.targetId === t.id) && `×${ownLaunches.filter(l => l.targetId === t.id).length}`].filter(Boolean).join(" "),
             onClick: () => fireAt(t.id) }))}
         </div>
@@ -2419,7 +2436,7 @@ function WOPR({ onBack }) {
       <div style={wrap}>
         {sources.map(s => {
           const shots = wopr_shotsLeft(s, ownLaunches);
-          return chip({ key: s.id, kind: s.kind, label: s.name, extra: "●".repeat(shots), active: s.id === state.selectedSilo,
+          return chip({ key: s.id, kind: s.kind, side: aSide, label: s.name, extra: "●".repeat(shots), active: s.id === state.selectedSilo,
             disabled: shots < 1, onClick: () => selectSource(s.id) });
         })}
       </div>
@@ -2429,7 +2446,7 @@ function WOPR({ onBack }) {
         const src = wopr_findSource(state, aSide, l.siloId), tgt = wopr_findTarget(state, l.targetSide, l.targetId);
         return (
           <div key={i} style={row}>
-            <WOPR_Glyph kind={src.kind} size={12} />
+            <WOPR_Glyph kind={src.kind} side={aSide} />
             <span style={{ flex: 1 }}>{src.name} → {tgt.name} <span style={{ color: WOPR_C.mid }}>{Math.round(greatCircleKm(src, tgt) / 100) / 10}k km</span></span>
             {smallButton("✕", () => removeLaunch(i), { aria: `Cancel ${src.name} to ${tgt.name}`, color: WOPR_C.red })}
           </div>
@@ -2447,7 +2464,7 @@ function WOPR({ onBack }) {
       {incoming.some(l => !l.isBomber) && (
         <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
           {[["AUTO ×1", () => autoAssign(1)], ["AUTO ×2", () => autoAssign(2)], ["CLEAR", () => setIntercepts(() => [])]].map(([label, fn]) => (
-            <ActionButton key={label} theme={theme} color={WOPR_C.subCol} onClick={fn} style={{ flex: 1, minHeight: 36, padding: 0, fontSize: 11, letterSpacing: "0.08em" }}>{label}</ActionButton>
+            <ActionButton key={label} theme={theme} color={WOPR_C.autoCol} onClick={fn} style={{ flex: 1, minHeight: 36, padding: 0, fontSize: 11, letterSpacing: "0.08em" }}>{label}</ActionButton>
           ))}
         </div>
       )}
@@ -2476,7 +2493,7 @@ function WOPR({ onBack }) {
         {heading("SEND FROM A CHOSEN CITY (OPTIONAL)")}
         <div style={wrap}>
           {wopr_aliveCities(state, aSide).filter(c => wopr_freeInterceptors(c, ownIntercepts) > 0).map(c => chip({
-            key: c.id, kind: "city", color: WOPR_SIDES[aSide].color, label: c.name, extra: "●".repeat(wopr_freeInterceptors(c, ownIntercepts)),
+            key: c.id, kind: "city", side: aSide, label: c.name, extra: "●".repeat(wopr_freeInterceptors(c, ownIntercepts)),
             active: c.id === state.selectedInterceptCity, disabled: ownIntercepts.length >= cap,
             onClick: () => handlePick({ type: "site", site: { id: c.id, side: aSide } }) }))}
         </div>
@@ -2494,7 +2511,7 @@ function WOPR({ onBack }) {
         <tbody>{["us", "ru"].map(s => (
           <tr key={s}>
             <th style={{ ...cell, textAlign: "left", fontWeight: "bold", color: WOPR_SIDES[s].color }}>{WOPR_SIDES[s].label}</th>
-            {cols.map(([k, , count, key]) => <td key={k} style={{ ...cell, color: WOPR_KIND_COLOR[k] || WOPR_SIDES[s].color }}>{count(s)}/{state[s][key].length}</td>)}
+            {cols.map(([k, , count, key]) => <td key={k} style={{ ...cell, color: wopr_kindColor(k, s) }}>{count(s)}/{state[s][key].length}</td>)}
             <td style={{ ...cell, color: "#ff6a5a" }}>{wopr_totalCasualties(state, s).toFixed(1)}M</td>
           </tr>
         ))}</tbody>
