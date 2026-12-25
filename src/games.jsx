@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { Globe, scheduleStrikes, greatCircleKm, isOnHomeSoil } from "./globe.jsx";
 
 // ─── Shared constants ──────────────────────────────────────────────────────────
@@ -7,7 +7,9 @@ const DIFF_LABELS = { easy: "Easy", medium: "Medium", hard: "Hard", impossible: 
 const DIFF_COLORS = { easy: "#4ade80", medium: "#facc15", hard: "#fb923c", impossible: "#f87171" };
 const MODES = ["vs-cpu", "vs-human", "cpu-cpu"];
 const MODE_LABELS = { "vs-cpu": "vs CPU", "vs-human": "vs Human", "cpu-cpu": "CPU vs CPU" };
+const PLAYER_LABELS = { "vs-cpu": ["PLAYER", "CPU"], "vs-human": ["P1", "P2"], "cpu-cpu": ["CPU 1", "CPU 2"] };
 const MONO = "'Courier New', monospace";
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 
 // Per-game chrome colors. `dim` is the quietest text allowed: it clears 4.5:1 on `bg`.
 const THEMES = {
@@ -56,18 +58,27 @@ function SegBar({ label, options, labels, value, onChange, theme, colorFor, hidd
       {options.map(o => {
         const active = value === o, color = colorFor?.(o) || theme.on;
         return (
-          <button key={o} onClick={() => onChange(o)} aria-pressed={active} style={{
+          <button key={o} onClick={() => { if (!active) onChange(o); }} aria-pressed={active} style={{
             flex: "1 1 auto", minHeight: 34, padding: "0 4px",
             background: active ? color : "transparent",
             border: `2px solid ${active ? color : theme.line}`,
             color: active ? theme.bg : theme.fg,
             fontSize: 10, letterSpacing: "0.05em", textTransform: "uppercase", whiteSpace: "nowrap",
             cursor: "pointer", borderRadius: 3, fontFamily: MONO, fontWeight: "bold",
-          }}>{labels?.[o] ?? o}</button>
+          }}>{labels[o]}</button>
         );
       })}
     </div>
   );
+}
+
+// The mode and difficulty bars every game starts with.
+function SetupBars({ theme, mode, onMode, difficulty, onDifficulty, difficulties = DIFFICULTIES }) {
+  return <>
+    <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={onMode} theme={theme} />
+    <SegBar label="Difficulty" options={difficulties} labels={DIFF_LABELS} value={difficulty} onChange={onDifficulty}
+      theme={theme} colorFor={d => DIFF_COLORS[d]} hidden={mode === "vs-human"} />
+  </>;
 }
 
 function ActionButton({ onClick, disabled, theme, color, solid = false, children, style }) {
@@ -172,6 +183,12 @@ function BoardSvg({ w, h, children, ...rest }) {
   );
 }
 
+// Props that make one SVG shape on a board playable by pointer, keyboard and screen reader.
+const tapTarget = (label, enabled, onTap) => ({
+  role: "button", "aria-label": label, "aria-disabled": !enabled, tabIndex: enabled ? 0 : -1, onClick: onTap,
+  onKeyDown: e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onTap(); } },
+});
+
 // ═══════════════════════════════════════════════════════════════════════════════
 // TIC TAC TOE
 // ═══════════════════════════════════════════════════════════════════════════════
@@ -192,8 +209,7 @@ function tttCheckWinner(squares) {
 }
 
 function tttRandomEmpty(squares) {
-  const empty = squares.map((v,i) => v === null ? i : null).filter(i => i !== null);
-  return empty[Math.floor(Math.random() * empty.length)];
+  return pick(squares.map((v,i) => v === null ? i : null).filter(i => i !== null));
 }
 
 function tttFindThreat(squares, mark) {
@@ -260,7 +276,7 @@ function tttGetCpuMove(squares, mark, difficulty) {
     if (Math.random() < 0.5) {
       if (!squares[4]) return 4;
       const corners = [0,2,6,8].filter(i => !squares[i]);
-      if (corners.length) return corners[Math.floor(Math.random() * corners.length)];
+      if (corners.length) return pick(corners);
     }
     return tttRandomEmpty(squares);
   }
@@ -269,11 +285,10 @@ function tttGetCpuMove(squares, mark, difficulty) {
     if (block !== null) return block;
     if (!squares[4]) return 4;
     const corners = [0,2,6,8].filter(i => !squares[i]);
-    if (corners.length) return corners[Math.floor(Math.random() * corners.length)];
+    if (corners.length) return pick(corners);
     return tttRandomEmpty(squares);
   }
-  if (difficulty === "impossible") return tttGetMinimaxMove(squares, mark);
-  return tttRandomEmpty(squares);
+  return tttGetMinimaxMove(squares, mark);
 }
 
 function TicTacToe({ onBack }) {
@@ -283,7 +298,6 @@ function TicTacToe({ onBack }) {
   const [xIsNext, setXIsNext] = useState(true);
   const [playerGoesFirst, setPlayerGoesFirst] = useState(true);
   const [scores, setScores] = useState({ X: 0, O: 0, draw: 0 });
-  const [winningLine, setWinningLine] = useState([]);
   const [flash, setFlash] = useState(null);
   const scoredRef = useRef(false);
 
@@ -293,7 +307,6 @@ function TicTacToe({ onBack }) {
   useEffect(() => {
     if (result && !scoredRef.current) {
       scoredRef.current = true;
-      if (result.winner !== "draw") setWinningLine(result.line);
       setScores(s => ({ ...s, [result.winner]: s[result.winner] + 1 }));
     }
   }, [result]);
@@ -303,11 +316,9 @@ function TicTacToe({ onBack }) {
     const mark = xIsNext ? "X" : "O";
     const timer = setTimeout(() => {
       const idx = tttGetCpuMove(squares, mark, difficulty);
-      if (idx !== null && idx !== -1) {
-        const next = [...squares]; next[idx] = mark;
-        setSquares(next); setXIsNext(v => !v);
-        setFlash(idx); setTimeout(() => setFlash(null), 400);
-      }
+      const next = [...squares]; next[idx] = mark;
+      setSquares(next); setXIsNext(v => !v);
+      setFlash(idx); setTimeout(() => setFlash(null), 400);
     }, mode === "cpu-cpu" ? 700 : 450);
     return () => clearTimeout(timer);
   }, [squares, xIsNext, isCpuTurn, mode, difficulty]);
@@ -318,12 +329,11 @@ function TicTacToe({ onBack }) {
     setSquares(next); setXIsNext(v => !v);
   }
 
-  function resetGame(pf) {
-    const go = pf !== undefined ? pf : playerGoesFirst;
+  function resetGame(pf = playerGoesFirst) {
     scoredRef.current = false;
     setSquares(Array(9).fill(null));
-    setXIsNext(mode === "vs-cpu" ? go : true);
-    setWinningLine([]); setFlash(null);
+    setXIsNext(mode === "vs-cpu" ? pf : true);
+    setFlash(null);
   }
 
   function handleNewGame() {
@@ -332,13 +342,10 @@ function TicTacToe({ onBack }) {
 
   function changeMode(m) {
     setMode(m); setScores({ X: 0, O: 0, draw: 0 });
-    scoredRef.current = false;
-    setSquares(Array(9).fill(null)); setXIsNext(true);
-    setPlayerGoesFirst(true); setWinningLine([]); setFlash(null);
+    setPlayerGoesFirst(true); resetGame(true);
   }
 
-  const xLabel = mode === "vs-human" ? "P1" : mode === "cpu-cpu" ? "CPU 1" : "PLAYER";
-  const oLabel = mode === "vs-human" ? "P2" : mode === "cpu-cpu" ? "CPU 2" : "CPU";
+  const [xLabel, oLabel] = PLAYER_LABELS[mode];
   const turnLabel = xIsNext ? xLabel : oLabel;
   const statusText = result
     ? result.winner === "draw" ? "Draw." : `${result.winner === "X" ? xLabel : oLabel} wins!`
@@ -354,12 +361,8 @@ function TicTacToe({ onBack }) {
 
   return (
     <GameShell theme={theme} title="Tic-Tac-Toe" onBack={onBack}
-      setup={<>
-        <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={changeMode} theme={theme} />
-        <SegBar label="Difficulty" options={DIFFICULTIES} labels={DIFF_LABELS} value={difficulty} theme={theme}
-          colorFor={d => DIFF_COLORS[d]} hidden={mode === "vs-human"}
-          onChange={d => { setDifficulty(d); resetGame(); }} />
-      </>}
+      setup={<SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
+        onDifficulty={d => { setDifficulty(d); resetGame(); }} />}
       status={statusText} statusColor={statusColor}
       detail={mode === "vs-cpu" && !result ? (playerGoesFirst ? "PLAYER goes first" : "CPU goes first") : ""}
       scores={[
@@ -374,9 +377,9 @@ function TicTacToe({ onBack }) {
           {squares.map((val, i) => {
             const x = (i % 3) * (CELL + GAP), y = Math.floor(i / 3) * (CELL + GAP);
             const color = val === "X" ? "#4ade80" : "#f87171";
-            const isWin = winningLine.includes(i);
+            const isWin = !!result?.line.includes(i);
             return (
-              <g key={i} onClick={() => handleClick(i)} style={{ cursor: canPlay && !val ? "pointer" : "default" }}>
+              <g key={i} {...tapTarget(`Row ${Math.floor(i / 3) + 1}, column ${i % 3 + 1}, ${val || "empty"}`, canPlay && !val, () => handleClick(i))} style={{ cursor: canPlay && !val ? "pointer" : "default" }}>
                 <rect x={x + 1} y={y + 1} width={CELL - 2} height={CELL - 2} rx={7}
                   fill={isWin ? color : flash === i ? "#ffffff" : "#1a1a1a"} fillOpacity={isWin ? 0.18 : flash === i ? 0.12 : 1}
                   stroke={isWin ? color : "#3a3a3a"} strokeWidth={2} />
@@ -460,38 +463,27 @@ function c4Apply(board, col, mark) {
   const next = board.map(row => [...row]); next[r][col] = mark; return next;
 }
 
-function c4RandomChoice(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+// Outcome for myMark with best play, looking `depth` moves ahead. The same position comes up by
+// many move orders, so results are kept in `memo`, which lasts for one search.
+function c4Evaluate(board, myMark, turn, depth, memo) {
+  const key = depth + board.map(row => row.map(v => v || ".").join("")).join("");
+  if (memo.has(key)) return memo.get(key);
+  const settle = outcome => { memo.set(key, outcome); return outcome; };
 
-function c4Evaluate(board, myMark, turn, depth) {
   const res = c4CheckWinner(board);
-  if (res) {
-    if (res.winner === myMark) return "win";
-    if (res.winner === "draw") return "draw";
-    return "loss";
+  if (res) return settle(res.winner === "draw" ? "draw" : res.winner === myMark ? "win" : "loss");
+  if (depth === 0) return settle("draw");
+
+  // Each side stops at its best result and otherwise settles for a draw if there is one.
+  const mine = turn === myMark, opp = turn === "R" ? "Y" : "R";
+  const goal = mine ? "win" : "loss";
+  let best = mine ? "loss" : "win";
+  for (const c of c4ValidCols(board)) {
+    const outcome = c4Evaluate(c4Apply(board, c, turn), myMark, opp, depth - 1, memo);
+    if (outcome === goal) return settle(goal);
+    if (outcome === "draw") best = "draw";
   }
-  const cols = c4ValidCols(board);
-  if (!cols.length) return "draw";
-  if (depth === 0) return "draw";
-  const opp = turn === "R" ? "Y" : "R";
-  if (turn === myMark) {
-    let best = "loss";
-    for (const c of cols) {
-      const outcome = c4Evaluate(c4Apply(board, c, turn), myMark, opp, depth - 1);
-      if (outcome === "win") return "win";
-      if (outcome === "draw") best = "draw";
-    }
-    return best;
-  } else {
-    let hasLoss = false, hasDraw = false;
-    for (const c of cols) {
-      const outcome = c4Evaluate(c4Apply(board, c, turn), myMark, opp, depth - 1);
-      if (outcome === "loss") { hasLoss = true; break; }
-      if (outcome === "draw") hasDraw = true;
-    }
-    if (hasLoss) return "loss";
-    if (hasDraw) return "draw";
-    return "win";
-  }
+  return settle(best);
 }
 
 function c4CountLeaves(board, myMark, turn, depth) {
@@ -501,12 +493,10 @@ function c4CountLeaves(board, myMark, turn, depth) {
     if (res.winner === "draw") return { wins: 0, draws: 1, losses: 0 };
     return { wins: 0, draws: 0, losses: 1 };
   }
-  const cols = c4ValidCols(board);
-  if (!cols.length) return { wins: 0, draws: 1, losses: 0 };
   if (depth === 0) return { wins: 0, draws: 1, losses: 0 };
   const opp = turn === "R" ? "Y" : "R";
   let wins = 0, draws = 0, losses = 0;
-  for (const c of cols) {
+  for (const c of c4ValidCols(board)) {
     const r = c4CountLeaves(c4Apply(board, c, turn), myMark, opp, depth - 1);
     wins += r.wins; draws += r.draws; losses += r.losses;
   }
@@ -519,32 +509,29 @@ function c4GetBestCol(board, mark, depth) {
   if (!cols.length) return null;
   for (const c of cols) { if (c4CheckWinner(c4Apply(board, c, mark))?.winner === mark) return c; }
   for (const c of cols) { if (c4CheckWinner(c4Apply(board, c, opp))?.winner === opp) return c; }
+  const memo = new Map();
   const evaluated = cols.map(c => {
     const next = c4Apply(board, c, mark);
-    const outcome = c4Evaluate(next, mark, opp, depth - 1);
+    const outcome = c4Evaluate(next, mark, opp, depth - 1, memo);
     const { wins, draws, losses } = c4CountLeaves(next, mark, opp, Math.min(depth - 1, 3));
-    const total = wins + draws + losses;
-    const rate = total === 0 ? 0 : wins / total;
-    return { c, outcome, rate };
+    return { c, outcome, rate: wins / (wins + draws + losses) };
   });
   const safe = evaluated.filter(x => x.outcome !== "loss");
   const pool = safe.length ? safe : evaluated;
   const best = Math.max(...pool.map(x => x.rate));
-  const tied = pool.filter(x => x.rate === best);
-  return c4RandomChoice(tied).c;
+  return pick(pool.filter(x => x.rate === best)).c;
 }
 
 function c4GetCpuMove(board, mark, difficulty) {
   const cols = c4ValidCols(board);
   if (!cols.length) return null;
   if (difficulty === "easy") {
-    if (Math.random() < 0.5) return c4RandomChoice(cols);
+    if (Math.random() < 0.5) return pick(cols);
     return c4GetBestCol(board, mark, 2);
   }
   if (difficulty === "medium") return c4GetBestCol(board, mark, 4);
   if (difficulty === "hard")   return c4GetBestCol(board, mark, 6);
-  if (difficulty === "impossible") return c4GetBestCol(board, mark, 8);
-  return c4RandomChoice(cols);
+  return c4GetBestCol(board, mark, 8);
 }
 
 function Connect4({ onBack }) {
@@ -561,6 +548,8 @@ function Connect4({ onBack }) {
   const scoredRef = useRef(false);
   const boardRef = useRef(board);
   boardRef.current = board;
+  const frameRef = useRef(0);   // the falling piece's next frame, so a reset can stop it
+  useEffect(() => () => cancelAnimationFrame(frameRef.current), []);
 
   const isCpuTurn = !result && !animating && (mode === "cpu-cpu" || (mode === "vs-cpu" && currentMark === "Y"));
 
@@ -574,10 +563,10 @@ function Connect4({ onBack }) {
       const progress = Math.min(elapsed / duration, 1);
       const eased = progress < 1 ? progress * progress : 1;
       setDropping({ col, row, mark, progress: eased });
-      if (progress < 1) requestAnimationFrame(animate);
+      if (progress < 1) frameRef.current = requestAnimationFrame(animate);
       else { setDropping(null); setAnimating(false); onComplete(row); }
     }
-    requestAnimationFrame(animate);
+    frameRef.current = requestAnimationFrame(animate);
   }
 
   function commitMove(col, mark, currentBoard) {
@@ -609,8 +598,8 @@ function Connect4({ onBack }) {
     commitMove(col, currentMark, board);
   }
 
-  function resetGame(pgf) {
-    const pf = pgf !== undefined ? pgf : playerGoesFirst;
+  function resetGame(pf = playerGoesFirst) {
+    cancelAnimationFrame(frameRef.current);
     scoredRef.current = false; setBoard(c4MakeBoard()); setResult(null);
     setDropping(null); setAnimating(false); setHoverCol(null);
     setCurrentMark(mode === "vs-cpu" && !pf ? "Y" : "R");
@@ -619,13 +608,11 @@ function Connect4({ onBack }) {
   function handleNewGame() { const n = !playerGoesFirst; setPlayerGoesFirst(n); resetGame(n); }
 
   function changeMode(m) {
-    setMode(m); setScores({ R: 0, Y: 0, draw: 0 }); scoredRef.current = false;
-    setBoard(c4MakeBoard()); setResult(null); setDropping(null);
-    setAnimating(false); setCurrentMark("R"); setPlayerGoesFirst(true);
+    setMode(m); setScores({ R: 0, Y: 0, draw: 0 });
+    setPlayerGoesFirst(true); resetGame(true);
   }
 
-  const rLabel = mode === "vs-human" ? "P1" : mode === "cpu-cpu" ? "CPU 1" : "PLAYER";
-  const yLabel = mode === "vs-human" ? "P2" : mode === "cpu-cpu" ? "CPU 2" : "CPU";
+  const [rLabel, yLabel] = PLAYER_LABELS[mode];
   const turnLabel = currentMark === "R" ? rLabel : yLabel;
   const turnColor = currentMark === "R" ? C4_COLORS.R.fill : C4_COLORS.Y.fill;
   const statusText = result
@@ -637,6 +624,10 @@ function Connect4({ onBack }) {
   const theme = THEMES.c4;
   const canPlay = !result && !isCpuTurn && mode !== "cpu-cpu";
   const winCells = new Set((result?.cells || []).map(([r,c]) => `${r},${c}`));
+  const colLabel = c => {
+    const stack = board.map(row => row[c]).filter(Boolean).reverse().map(v => (v === "R" ? "red" : "yellow"));
+    return `Column ${c + 1}, ${stack.length ? `from bottom: ${stack.join(", ")}` : "empty"}`;
+  };
   const boardW = C4_COLS * C4_CELL + C4_PAD * 2;
   const boardH = C4_ROWS * C4_CELL + C4_PAD * 2;
   const top = C4_CELL;                        // launch row above the board
@@ -652,12 +643,8 @@ function Connect4({ onBack }) {
 
   return (
     <GameShell theme={theme} title="Connect Four" onBack={onBack}
-      setup={<>
-        <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={changeMode} theme={theme} />
-        <SegBar label="Difficulty" options={DIFFICULTIES} labels={DIFF_LABELS} value={difficulty} theme={theme}
-          colorFor={d => DIFF_COLORS[d]} hidden={mode === "vs-human"}
-          onChange={d => { setDifficulty(d); resetGame(); }} />
-      </>}
+      setup={<SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
+        onDifficulty={d => { setDifficulty(d); resetGame(); }} />}
       status={statusText} statusColor={statusColor}
       detail={mode === "vs-cpu" && !result ? (playerGoesFirst ? "PLAYER goes first" : "CPU goes first") : ""}
       scores={[
@@ -693,7 +680,8 @@ function Connect4({ onBack }) {
           {Array.from({ length: C4_COLS }, (_, c) => (
             <rect key={c} x={C4_PAD + c * C4_CELL} y={0} width={C4_CELL} height={top + boardH} fill="transparent"
               style={{ cursor: canPlay && c4GetRow(board, c) !== -1 ? "pointer" : "default" }}
-              onMouseEnter={() => setHoverCol(c)} onClick={() => handleColClick(c)} />
+              onPointerEnter={e => { if (e.pointerType === "mouse") setHoverCol(c); }}
+              {...tapTarget(colLabel(c), canPlay && c4GetRow(board, c) !== -1, () => handleColClick(c))} />
           ))}
         </BoardSvg>
       } />
@@ -797,7 +785,6 @@ function dab_minimax(state, N, mark, depth, alpha, beta) {
   if (state.done) return (state.scores[mark] - state.scores[mark === "P1" ? "P2" : "P1"]) * 100;
   if (depth === 0) return dab_heuristic(state, N, mark);
   const moves = dab_legal(state, N);
-  if (!moves.length) return dab_heuristic(state, N, mark);
   const isMyTurn = state.turn === mark;
   if (isMyTurn) {
     let best = -Infinity;
@@ -820,39 +807,31 @@ function dab_minimax(state, N, mark, depth, alpha, beta) {
   }
 }
 
-const DAB_BUDGET = { easy: 0, medium: 0, hard: 3000, impossible: 6000 };
-
-function dab_shuffle(arr) {
-  const a = [...arr];
-  for (let i = a.length-1; i > 0; i--) { const j = Math.floor(Math.random()*(i+1)); [a[i],a[j]]=[a[j],a[i]]; }
-  return a;
-}
+const DAB_BUDGET = { hard: 3000, impossible: 6000 };   // thinking time in ms
 
 function dab_bestAmong(scored) {
   const best = Math.max(...scored.map(x => x.score));
-  const tied = scored.filter(x => x.score === best);
-  return tied[Math.floor(Math.random() * tied.length)].move;
+  return pick(scored.filter(x => x.score === best)).move;
 }
 
 function dab_getCpuMove(state, N, mark, difficulty) {
   const moves = dab_legal(state, N);
   if (!moves.length) return null;
   if (difficulty === "easy") {
-    if (Math.random() < 0.5) return moves[Math.floor(Math.random()*moves.length)];
+    if (Math.random() < 0.5) return pick(moves);
     const { wins } = dab_classify(state, N);
-    return wins.length ? wins[Math.floor(Math.random()*wins.length)] : moves[Math.floor(Math.random()*moves.length)];
+    return pick(wins.length ? wins : moves);
   }
   if (difficulty === "medium") {
     const { wins, safe, risky } = dab_classify(state, N);
-    if (wins.length) return wins[Math.floor(Math.random()*wins.length)];
-    if (safe.length) return dab_shuffle(safe)[0];
-    if (risky.length) return dab_bestAmong(risky.map(m => ({ move: m, score: dab_heuristic(dab_apply(state,m,N), N, mark) })));
-    return moves[Math.floor(Math.random()*moves.length)];
+    if (wins.length) return pick(wins);
+    if (safe.length) return pick(safe);
+    return dab_bestAmong(risky.map(m => ({ move: m, score: dab_heuristic(dab_apply(state,m,N), N, mark) })));
   }
   const deadline = performance.now() + DAB_BUDGET[difficulty];
   const { wins, safe, risky } = dab_classify(state, N);
   if (wins.length) return dab_bestAmong(wins.map(m => ({ move: m, score: dab_minimax(dab_apply(state,m,N), N, mark, 1, -Infinity, Infinity) })));
-  const candidates = dab_shuffle(safe.length ? safe : risky.length ? risky : moves);
+  const candidates = safe.length ? safe : risky;
   let bestMove = dab_bestAmong(candidates.map(m => ({ move: m, score: dab_minimax(dab_apply(state,m,N), N, mark, 1, -Infinity, Infinity) })));
   for (let depth = 2; depth <= 12; depth++) {
     if (performance.now() >= deadline) break;
@@ -873,8 +852,6 @@ function DotsAndBoxes({ onBack }) {
   const [gameState, setGameState] = useState(() => dab_makeState(4));
   const [hover, setHover] = useState(null);
   const [matchScores, setMatchScores] = useState({ P1: 0, P2: 0 });
-  const [thinking, setThinking] = useState(false);
-  const thinkStartRef = useRef(null);
   const stateRef = useRef(gameState);
   stateRef.current = gameState;
 
@@ -882,17 +859,16 @@ function DotsAndBoxes({ onBack }) {
 
   useEffect(() => {
     if (!isCpuTurn) return;
-    setThinking(true);
-    thinkStartRef.current = performance.now();
+    let live = true;   // a reset or exit can land after the timer has fired
     const t = setTimeout(() => {
       requestAnimationFrame(() => setTimeout(() => {
+        if (!live) return;
         const s = stateRef.current;
         const move = dab_getCpuMove(s, N, s.turn, difficulty);
-        setThinking(false);
         if (move) setGameState(dab_apply(s, move, N));
       }, 0));
     }, 50);
-    return () => { clearTimeout(t); setThinking(false); };
+    return () => { live = false; clearTimeout(t); };
   }, [gameState, isCpuTurn, N, difficulty, mode]);
 
   useEffect(() => {
@@ -910,12 +886,11 @@ function DotsAndBoxes({ onBack }) {
     setGameState(dab_apply(gameState, { type, r, c }, N));
   }
 
-  function newGame() { setGameState(dab_makeState(N)); setHover(null); }
-  function changeN(n) { setN(n); setGameState(dab_makeState(n)); setMatchScores({ P1: 0, P2: 0 }); setHover(null); }
-  function changeMode(m) { setMode(m); setGameState(dab_makeState(N)); setMatchScores({ P1: 0, P2: 0 }); setHover(null); }
+  function newGame(n = N) { setGameState(dab_makeState(n)); setHover(null); }
+  function changeN(n) { setN(n); setMatchScores({ P1: 0, P2: 0 }); newGame(n); }
+  function changeMode(m) { setMode(m); setMatchScores({ P1: 0, P2: 0 }); newGame(); }
 
-  const p1Label = mode === "vs-human" ? "P1" : mode === "cpu-cpu" ? "CPU 1" : "PLAYER";
-  const p2Label = mode === "vs-human" ? "P2" : mode === "cpu-cpu" ? "CPU 2" : "CPU";
+  const [p1Label, p2Label] = PLAYER_LABELS[mode];
   const winner = gameState.done ? (gameState.scores.P1 > gameState.scores.P2 ? "P1" : gameState.scores.P2 > gameState.scores.P1 ? "P2" : "draw") : null;
   const statusText = gameState.done ? (winner === "draw" ? "Draw!" : `${winner === "P1" ? p1Label : p2Label} wins!`) : `${gameState.turn === "P1" ? p1Label : p2Label}'s turn`;
   const statusColor = gameState.done ? (winner === "draw" ? "#888" : winner === "P1" ? DAB_P1 : DAB_P2) : gameState.turn === "P1" ? DAB_P1 : DAB_P2;
@@ -945,7 +920,7 @@ function DotsAndBoxes({ onBack }) {
       <g key={`${type}-${r}-${c}`}>
         <polygon points={target} fill="transparent" style={{ cursor: canClick ? "pointer" : "default" }}
           onMouseEnter={() => canClick && setHover({ type, r, c })} onMouseLeave={() => setHover(null)}
-          onClick={() => handleEdgeClick(type, r, c)} />
+          {...tapTarget(`${isH ? "Horizontal" : "Vertical"} edge, row ${r + 1}, column ${c + 1}, ${placed ? "drawn" : "open"}`, canClick, () => handleEdgeClick(type, r, c))} />
         <line {...line} strokeLinecap="round" style={{ pointerEvents: "none", transition: "stroke 0.1s" }}
           stroke={placed ? (isLast ? (lm.player === "P1" ? DAB_P1 : DAB_P2) : "#8a7f6c") : isHover ? DAB_HOVER : "#3a3324"}
           strokeWidth={placed ? (isLast ? 3.5 : 2.5) : isHover ? 2 : 1.5} />
@@ -956,16 +931,14 @@ function DotsAndBoxes({ onBack }) {
   return (
     <GameShell theme={theme} title="Dots & Boxes" subtitle="Édouard Lucas · 1889" onBack={onBack}
       setup={<>
-        <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={changeMode} theme={theme} />
-        <SegBar label="Difficulty" options={DIFFICULTIES} labels={DIFF_LABELS} value={difficulty} theme={theme}
-          colorFor={d => DIFF_COLORS[d]} hidden={mode === "vs-human"}
-          onChange={d => { setDifficulty(d); newGame(); }} />
+        <SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
+          onDifficulty={d => { setDifficulty(d); newGame(); }} />
         <SegBar label="Grid size" options={DAB_SIZES} labels={{ 4: "4×4", 6: "6×6", 8: "8×8" }} value={N} onChange={changeN} theme={theme} />
       </>}
-      status={thinking ? "Thinking…" : statusText} statusColor={thinking ? theme.dim : statusColor}
+      status={isCpuTurn ? "Thinking…" : statusText} statusColor={isCpuTurn ? theme.dim : statusColor}
       scores={[["P1", p1Label, DAB_P1], ["P2", p2Label, DAB_P2]].map(([key, label, color]) => (
         { label, value: gameState.scores[key], color, sub: `${matchScores[key]} won` }))}
-      actions={<ActionButton theme={theme} onClick={newGame}>New Game</ActionButton>}
+      actions={<ActionButton theme={theme} onClick={() => newGame()}>New Game</ActionButton>}
       note={<>{p1Label} = RED &nbsp;·&nbsp; {p2Label} = BLUE</>}
       board={
         <BoardSvg w={span} h={span} onMouseLeave={() => setHover(null)}>
@@ -1113,8 +1086,6 @@ function go_scoreBoard(board, N, komi = 6.5) {
   return { bScore, wScore };
 }
 
-function go_randomChoice(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
-
 function go_heuristicScore(board, N, color) {
   let score = 0;
   const center = (N - 1) / 2;
@@ -1144,19 +1115,6 @@ function go_validMoves(board, N, color, history) {
   return moves;
 }
 
-function go_isSelfAtari(board, r, c, color, N) {
-  const b = go_cloneBoard(board);
-  b[r][c] = color;
-  const opp = color === GO_BLACK ? GO_WHITE : GO_BLACK;
-  for (const [nr, nc] of go_neighbors(r, c, N)) {
-    if (b[nr][nc] !== opp) continue;
-    const g = go_getGroup(b, nr, nc, N);
-    if (g && g.liberties.size === 0) go_removeGroup(b, g.group);
-  }
-  const g = go_getGroup(b, r, c, N);
-  return g && g.liberties.size === 1;
-}
-
 function go_isOwnTerritory(board, r, c, color, N) {
   if (board[r][c] !== GO_EMPTY) return false;
   const queue = [[r, c]];
@@ -1174,18 +1132,6 @@ function go_isOwnTerritory(board, r, c, color, N) {
     if (touchOpp) break;
   }
   return !touchOpp;
-}
-
-function go_findCaptures(board, N, color, history) {
-  const caps = [];
-  for (let r = 0; r < N; r++) {
-    for (let c = 0; c < N; c++) {
-      const result = go_tryPlace(board, r, c, color, N, history);
-      if (!result.valid) continue;
-      if (result.captured > 0) caps.push({ r, c, captured: result.captured, board: result.board });
-    }
-  }
-  return caps;
 }
 
 function go_findAtariEscapes(board, N, color, history) {
@@ -1210,26 +1156,15 @@ function go_findAtariEscapes(board, N, color, history) {
   return escapes;
 }
 
-function go_shuffle(arr) {
-  const a = [...arr];
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [a[i], a[j]] = [a[j], a[i]];
-  }
-  return a;
-}
-
-function go_getBestMoves(moves, board, N, color) {
-  return go_shuffle(moves)
+function go_getBestMoves(moves, N, color) {
+  return moves
     .map(m => ({ ...m, score: go_heuristicScore(m.board, N, color) + Math.random() * 0.5 }))
     .sort((a, b) => b.score - a.score);
 }
 
-function go_shouldPass(board, N, color, history) {
+function go_shouldPass(board, N, color) {
   const totalStones = board.flat().filter(v => v !== GO_EMPTY).length;
   if (totalStones < N * 2) return false;
-  const caps = go_findCaptures(board, N, color, history);
-  if (caps.length) return false;
   const visited = Array(N).fill(null).map(() => Array(N).fill(false));
   for (let r = 0; r < N; r++) {
     for (let c = 0; c < N; c++) {
@@ -1253,44 +1188,21 @@ function go_shouldPass(board, N, color, history) {
 }
 
 function go_getCpuMove(board, N, color, history, difficulty) {
-  if (go_shouldPass(board, N, color, history)) return null;
-  const allMoves = go_shuffle(go_validMoves(board, N, color, history));
-  if (!allMoves.length) return null;
-  const filterBad = moves => moves.filter(m =>
-    !go_isSelfAtari(board, m.r, m.c, color, N) &&
-    !go_isOwnTerritory(board, m.r, m.c, color, N)
-  );
-  if (difficulty === "easy") {
-    const safe = filterBad(allMoves);
-    return go_randomChoice(safe.length ? safe : allMoves);
+  const moves = go_validMoves(board, N, color, history);
+  const caps = moves.filter(m => m.captured > 0);
+  if (!moves.length || (!caps.length && go_shouldPass(board, N, color))) return null;
+  const safe = moves.filter(m =>
+    go_getGroup(m.board, m.r, m.c, N).liberties.size !== 1 && !go_isOwnTerritory(board, m.r, m.c, color, N));
+  const pool = safe.length ? safe : moves;
+  if (difficulty === "easy") return pick(pool);
+  const hard = difficulty === "hard";
+  if (caps.length) {
+    const most = Math.max(...caps.map(m => m.captured));
+    return pick(hard ? caps.filter(m => m.captured === most) : caps);
   }
-  if (difficulty === "medium") {
-    const caps = go_shuffle(go_findCaptures(board, N, color, history));
-    if (caps.length) return go_randomChoice(caps);
-    const escapes = go_shuffle(go_findAtariEscapes(board, N, color, history));
-    if (escapes.length) return go_randomChoice(escapes);
-    const safe = filterBad(allMoves);
-    const pool = safe.length ? safe : allMoves;
-    const ranked = go_getBestMoves(pool, board, N, color);
-    return go_randomChoice(ranked.slice(0, Math.min(3, ranked.length)));
-  }
-  if (difficulty === "hard") {
-    const caps = go_shuffle(go_findCaptures(board, N, color, history));
-    if (caps.length) {
-      const maxCap = Math.max(...caps.map(c => c.captured));
-      return go_randomChoice(caps.filter(c => c.captured === maxCap));
-    }
-    const escapes = go_shuffle(go_findAtariEscapes(board, N, color, history));
-    if (escapes.length) {
-      const ranked = go_getBestMoves(escapes, board, N, color);
-      return go_randomChoice(ranked.slice(0, Math.min(2, ranked.length)));
-    }
-    const safe = filterBad(allMoves);
-    const pool = safe.length ? safe : allMoves;
-    const ranked = go_getBestMoves(pool, board, N, color);
-    return go_randomChoice(ranked.slice(0, Math.min(2, ranked.length)));
-  }
-  return go_randomChoice(allMoves);
+  const escapes = go_findAtariEscapes(board, N, color, history);
+  if (escapes.length && !hard) return pick(escapes);
+  return pick(go_getBestMoves(escapes.length ? escapes : pool, N, color).slice(0, hard ? 2 : 3));
 }
 
 const GO_CELL = 38;
@@ -1316,11 +1228,8 @@ function GoGame({ onBack }) {
   const [gs, setGs] = useState(() => go_makeGameState(9));
   const [hover, setHover] = useState(null);
   const [matchScores, setMatchScores] = useState({ B: 0, W: 0 });
-  const [thinking, setThinking] = useState(false);
-  const [showScore, setShowScore] = useState(false);
   const gsRef = useRef(gs);
   gsRef.current = gs;
-  const thinkRef = useRef(null);
 
   const isCpuTurn = !gs.done && (
     mode === "cpu-cpu" ||
@@ -1329,17 +1238,15 @@ function GoGame({ onBack }) {
 
   useEffect(() => {
     if (!isCpuTurn) return;
-    setThinking(true);
+    let live = true;   // a reset or exit can land after the timer has fired
     const t = setTimeout(() => {
       requestAnimationFrame(() => setTimeout(() => {
+        if (!live) return;
         const s = gsRef.current;
-        const move = go_getCpuMove(s.board, N, s.turn, s.history, difficulty);
-        setThinking(false);
-        applyPlayerMove(s, move);
+        applyPlayerMove(s, go_getCpuMove(s.board, N, s.turn, s.history, difficulty));
       }, 0));
     }, mode === "cpu-cpu" ? 300 : 200);
-    thinkRef.current = t;
-    return () => { clearTimeout(thinkRef.current); setThinking(false); };
+    return () => { live = false; clearTimeout(t); };
   }, [gs, isCpuTurn, N, difficulty, mode]);
 
   useEffect(() => {
@@ -1347,7 +1254,6 @@ function GoGame({ onBack }) {
       const { bScore, wScore } = go_scoreBoard(gs.board, N);
       if (bScore > wScore) setMatchScores(s => ({ ...s, B: s.B + 1 }));
       else if (wScore > bScore) setMatchScores(s => ({ ...s, W: s.W + 1 }));
-      setShowScore(true);
     }
   }, [gs.done]);
 
@@ -1369,14 +1275,11 @@ function GoGame({ onBack }) {
     if (!result.valid) return;
     const newHistory = new Set(state.history);
     newHistory.add(go_boardKey(result.board));
-    const newCaptured = { ...state.captured };
-    newCaptured[state.turn === GO_BLACK ? GO_WHITE : GO_BLACK] =
-      (newCaptured[state.turn === GO_BLACK ? GO_WHITE : GO_BLACK] || 0) + (result.captured || 0);
     setGs({
       board: result.board,
       turn: state.turn === GO_BLACK ? GO_WHITE : GO_BLACK,
       history: newHistory,
-      captured: newCaptured,
+      captured: { ...state.captured, [state.turn]: state.captured[state.turn] + result.captured },
       passes: 0,
       done: false,
       lastMove: { r: move.r, c: move.c, color: state.turn },
@@ -1393,14 +1296,14 @@ function GoGame({ onBack }) {
     applyPlayerMove(gs, null);
   }
 
-  function newGame() { setGs(go_makeGameState(N)); setShowScore(false); }
-  function changeN(n) { setN(n); setGs(go_makeGameState(n)); setMatchScores({ B: 0, W: 0 }); setShowScore(false); }
-  function changeMode(m) { setMode(m); setGs(go_makeGameState(N)); setMatchScores({ B: 0, W: 0 }); setShowScore(false); }
+  // Clearing the hover matters: a point that exists on 9×9 may not exist on the next board.
+  function newGame(n = N) { setGs(go_makeGameState(n)); setHover(null); }
+  function changeN(n) { setN(n); setMatchScores({ B: 0, W: 0 }); newGame(n); }
+  function changeMode(m) { setMode(m); setMatchScores({ B: 0, W: 0 }); newGame(); }
 
-  const bLabel = mode === "vs-human" ? "P1" : mode === "cpu-cpu" ? "CPU 1" : "PLAYER";
-  const wLabel = mode === "vs-human" ? "P2" : mode === "cpu-cpu" ? "CPU 2" : "CPU";
+  const [bLabel, wLabel] = PLAYER_LABELS[mode];
 
-  const { bScore, wScore } = gs.done || showScore ? go_scoreBoard(gs.board, N) : { bScore: 0, wScore: 0 };
+  const { bScore, wScore } = gs.done ? go_scoreBoard(gs.board, N) : { bScore: 0, wScore: 0 };
   const winner = gs.done ? (bScore > wScore ? "B" : "W") : null;
 
   const statusText = gs.done
@@ -1428,19 +1331,17 @@ function GoGame({ onBack }) {
   const theme = THEMES.go;
   const canClick = !isCpuTurn && !gs.done && mode !== "cpu-cpu";
   const stone = color => <span style={{ width: 12, height: 12, borderRadius: "50%", background: color, border: `1px solid ${theme.line}` }} />;
-  const tally = key => gs.done ? (key === "B" ? bScore : wScore).toFixed(1) : `×${gs.captured[key] || 0}`;
+  const tally = key => gs.done ? (key === "B" ? bScore : wScore).toFixed(1) : `×${gs.captured[key]}`;
   const tallyNote = key => `${gs.done ? "pts" : "cap"} · ${matchScores[key]} won`;
 
   return (
     <GameShell theme={theme} title="Go" subtitle="圍棋 · 2500 years old" onBack={onBack}
       setup={<>
-        <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={changeMode} theme={theme} />
-        <SegBar label="Difficulty" options={GO_DIFFICULTIES} labels={DIFF_LABELS} value={difficulty} theme={theme}
-          colorFor={d => DIFF_COLORS[d]} hidden={mode === "vs-human"}
-          onChange={d => { setDifficulty(d); newGame(); }} />
+        <SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty} difficulties={GO_DIFFICULTIES}
+          onDifficulty={d => { setDifficulty(d); newGame(); }} />
         <SegBar label="Board size" options={GO_SIZES} labels={{ 5: "5×5", 7: "7×7", 9: "9×9" }} value={N} onChange={changeN} theme={theme} />
       </>}
-      status={<span style={{ fontSize: 15 }}>{thinking ? "Thinking…" : statusText}</span>} statusColor={thinking ? theme.dim : statusColor}
+      status={<span style={{ fontSize: 15 }}>{isCpuTurn ? "Thinking…" : statusText}</span>} statusColor={isCpuTurn ? theme.dim : statusColor}
       scores={[
         { label: bLabel, value: tally("B"), color: theme.fg, swatch: stone(GO_B_COLOR), sub: tallyNote("B") },
         { label: wLabel, value: tally("W"), color: theme.fg, swatch: stone(GO_W_COLOR), sub: tallyNote("W") },
@@ -1448,7 +1349,7 @@ function GoGame({ onBack }) {
       ]}
       actions={<>
         {!gs.done && mode !== "cpu-cpu" && <ActionButton theme={theme} onClick={handlePass} disabled={isCpuTurn}>Pass</ActionButton>}
-        <ActionButton theme={theme} onClick={newGame}>New Game</ActionButton>
+        <ActionButton theme={theme} onClick={() => newGame()}>New Game</ActionButton>
       </>}
       note={<>{bLabel} = BLACK · {wLabel} = WHITE · two passes ends game</>}
       board={
@@ -1504,7 +1405,8 @@ function GoGame({ onBack }) {
                   style={{ cursor: canClick && !gs.board[r][c] ? "pointer" : "default" }}
                   onMouseEnter={() => canClick && setHover({ r, c })}
                   onMouseLeave={() => setHover(null)}
-                  onClick={() => handleIntersectionClick(r, c)} />
+                  {...tapTarget(`Row ${r + 1}, column ${c + 1}, ${{ B: "black", W: "white" }[gs.board[r][c]] || "empty"}`,
+                    canClick && !gs.board[r][c], () => handleIntersectionClick(r, c))} />
               ))
             )}
         </BoardSvg>
@@ -1611,15 +1513,14 @@ const WOPR_BOMBER_NAMES = {
   ru: ["TU-95", "TU-160", "TU-22", "TU-95MS"],
 };
 
-// ── Personalities (PRD §8.6) ──────────────────────────────────────────────────
-const WOPR_PERSONALITY_KEYS = ["firstStrike","populationStrike","decapitation","defenseHeavy","deescalatory","erratic"];
+// ── Personalities (REFERENCE §9.7) ──────────────────────────────────────────────────
 const WOPR_PERSONALITIES = {
-  firstStrike:      { baseLaunch: 0.95, basePass: 0.05, target: "silosThenPop",   intercept: "low"    },
-  populationStrike: { baseLaunch: 0.65, basePass: 0.10, target: "highestPop",     intercept: "medium" },
-  decapitation:     { baseLaunch: 0.70, basePass: 0.15, target: "silosOnly",      intercept: "medium" },
-  defenseHeavy:     { baseLaunch: 0.30, basePass: 0.30, target: "convenient",     intercept: "max"    },
-  deescalatory:     { baseLaunch: 0.10, basePass: 0.60, target: "lowPop",         intercept: "high"   },
-  erratic:          { baseLaunch: "rand", basePass: "rand", target: "rand",       intercept: "rand"   },
+  firstStrike:      { baseLaunch: 0.95,   basePass: 0.05,   intercept: "low"    },
+  populationStrike: { baseLaunch: 0.65,   basePass: 0.10,   intercept: "medium" },
+  decapitation:     { baseLaunch: 0.70,   basePass: 0.15,   intercept: "medium" },
+  defenseHeavy:     { baseLaunch: 0.30,   basePass: 0.30,   intercept: "max"    },
+  deescalatory:     { baseLaunch: 0.10,   basePass: 0.60,   intercept: "high"   },
+  erratic:          { baseLaunch: "rand", basePass: "rand", intercept: "rand"   },
 };
 const WOPR_PERSONALITY_LABELS = {
   firstStrike: "FIRST STRIKE",
@@ -1631,6 +1532,7 @@ const WOPR_PERSONALITY_LABELS = {
 };
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
+const wopr_plural = (n, word) => `${n} ${word}${n === 1 ? "" : "S"}`;
 function wopr_deepClone(s) { return JSON.parse(JSON.stringify(s)); }
 function wopr_getSide(state, side) { return side === "us" ? state.us : state.ru; }
 function wopr_aliveCities(state, side) { return wopr_getSide(state, side).cities.filter(c => c.alive); }
@@ -1644,23 +1546,30 @@ function wopr_findSource(state, side, id) {
 }
 function wopr_totalCasualties(state, side) { return wopr_getSide(state, side).cities.reduce((n, c) => n + c.casualties, 0); }
 function wopr_isDestroyed(state, side) { return wopr_getSide(state, side).cities.every(c => !c.alive); }
+// Interceptors a side may use this round: every missile it launches costs three.
+function wopr_interceptCap(state, side) {
+  return Math.max(0, wopr_getSide(state, side).maxInterceptors - state[`${side}Launches`].length * 3);
+}
+// The same, limited to what its living cities still hold.
+function wopr_usableInterceptors(state, side) {
+  return Math.min(wopr_interceptCap(state, side), wopr_aliveCities(state, side).reduce((n, c) => n + c.interceptors, 0));
+}
 function wopr_distNorm(km) {
   return Math.max(0, Math.min(1, (km - WOPR_KM_MIN) / (WOPR_KM_MAX - WOPR_KM_MIN)));
 }
 // Intercept chance — distance + region. Closer = harder (less warning).
-// Range: ~30% (point-blank, cross-region) to ~95% (cross-continental, same-region).
+// 40% to 95% by formula, about 80% at most on this map (the longest shot is ~11,400 km).
 function wopr_interceptChance(defenderCity, source, target) {
   if (!source || !target) return 0.6; // safe fallback
   const dn = wopr_distNorm(greatCircleKm(source, target));
-  const sameRegion = defenderCity.region === target.region ? 1 : 0;
-  return Math.max(0.30, Math.min(0.95, 0.40 + 0.50 * dn + 0.05 * sameRegion));
+  return 0.40 + 0.50 * dn + (defenderCity.region === target.region ? 0.05 : 0);
 }
 // Bomber AAA reach — distance only. Closer target = less AAA exposure.
-// Range: ~30% (cross-continental) to ~85% (point-blank).
+// 35% to 75% by formula, about 48% to 75% on this map.
 function wopr_bomberReach(source, target) {
   if (!source || !target) return 0.5;
   const dn = wopr_distNorm(greatCircleKm(source, target));
-  return Math.max(0.30, Math.min(0.85, 0.75 - 0.40 * dn));
+  return 0.75 - 0.40 * dn;
 }
 // Per-city interceptor count: 1–3, weighted (25/50/25).
 function wopr_pickInterceptorCount() {
@@ -1704,28 +1613,16 @@ function wopr_genBombers(side, n, occupied) {
   }
   return placed;
 }
-function wopr_rand(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 function wopr_findTarget(state, targetSide, targetId) {
   const side = wopr_getSide(state, targetSide);
   return side.cities.find(c => c.id === targetId) || side.silos.find(s => s.id === targetId);
 }
-// Display labels for log/UI messages so weapon and target type are always clear.
-const WOPR_KIND_TAG = { silo: "SILO", sub: "SSBN", bomber: "BOMBER", city: "CITY" };
-function wopr_label(obj) {
-  if (!obj) return "?";
-  const tag = WOPR_KIND_TAG[obj.kind];
-  return tag ? `${obj.name} (${tag})` : obj.name;
-}
+const WOPR_KIND_TAG = { silo: "SILO", sub: "SSBN", bomber: "BOMBER" };
 function wopr_oppSide(side) { return side === "us" ? "ru" : "us"; }
-function wopr_modeIsCpu(mode) { return mode && mode !== "human"; }
 
 // ── Init ──────────────────────────────────────────────────────────────────────
-function wopr_pickPersonality(mode) {
-  if (mode === "impossible") return wopr_rand(WOPR_PERSONALITY_KEYS); // adapts each turn anyway
-  return wopr_rand(WOPR_PERSONALITY_KEYS);
-}
-
 function wopr_initState(usMode = "human", ruMode = "human") {
+  const personality = mode => (mode === "human" ? null : pick(Object.keys(WOPR_PERSONALITIES)));
   const makeCity = c => ({ ...c, kind: "city", alive: true, interceptors: wopr_pickInterceptorCount(),
     casualties: 0, bias: 1 + (Math.random() - 0.5) * 0.6 });
   // Silo data doesn't carry a kind field; subs/bombers come from generators that set it.
@@ -1751,8 +1648,8 @@ function wopr_initState(usMode = "human", ruMode = "human") {
     defcon: 3,
     round: 1,
     usMode, ruMode,
-    usPersonality: wopr_modeIsCpu(usMode) ? wopr_pickPersonality(usMode) : null,
-    ruPersonality: wopr_modeIsCpu(ruMode) ? wopr_pickPersonality(ruMode) : null,
+    usPersonality: personality(usMode),
+    ruPersonality: personality(ruMode),
     usPassedLast: false,
     ruPassedLast: false,
     log: ["WOPR ONLINE.", "GREETINGS, PROFESSOR FALKEN.", "SHALL WE PLAY A GAME?"],
@@ -1768,19 +1665,11 @@ function wopr_initState(usMode = "human", ruMode = "human") {
 }
 
 // ── CPU AI: target ranking ────────────────────────────────────────────────────
-function wopr_rankCityTargets(state, attackerSide, mode) {
-  const defenderSide = wopr_oppSide(attackerSide);
-  const cities = wopr_aliveCities(state, defenderSide);
-  const ranked = cities.map(c => ({ ...c, score: c.pop * (c.bias || 1) }));
-  ranked.sort((a, b) => b.score - a.score);
-  if (mode === "highestPop") return ranked;
-  if (mode === "lowPop")     return [...ranked].reverse();
-  if (mode === "rand")       { const a = [...ranked]; for (let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]];} return a; }
-  return ranked;
-}
-function wopr_rankSiloTargets(state, attackerSide) {
-  const defenderSide = wopr_oppSide(attackerSide);
-  return wopr_getSide(state, defenderSide).silos.filter(s => s.alive && !s.launched);
+function wopr_rankCityTargets(state, attackerSide, personality) {
+  const cities = wopr_aliveCities(state, wopr_oppSide(attackerSide));
+  if (personality === "erratic") return wopr_pickRandomN(cities, cities.length);
+  const ranked = cities.sort((a, b) => b.pop * b.bias - a.pop * a.bias);
+  return personality === "deescalatory" ? ranked.reverse() : ranked;
 }
 
 // ── CPU AI: launches ──────────────────────────────────────────────────────────
@@ -1806,16 +1695,9 @@ function wopr_pickLaunches(state, side, personality, difficulty) {
   const numSourcesToFire = Math.max(1, Math.round(sources.length * baseRate));
   const silosToUse = sources.slice(0, Math.min(numSourcesToFire, sources.length));
 
-  // Pick target priority based on personality
-  const useSilos = (personality === "firstStrike" || personality === "decapitation");
-  const cityRankMode =
-    personality === "populationStrike" ? "highestPop" :
-    personality === "deescalatory"     ? "lowPop" :
-    personality === "erratic"          ? "rand" :
-    "highestPop";
-
-  const cityTargets = wopr_rankCityTargets(state, side, cityRankMode);
-  const siloTargets = wopr_rankSiloTargets(state, side);
+  const foe = wopr_oppSide(side);
+  const cityTargets = wopr_rankCityTargets(state, side, personality);
+  const siloTargets = wopr_aliveSilos(state, foe);
 
   const launches = [];
   let cityIdx = 0, siloIdx = 0;
@@ -1826,40 +1708,32 @@ function wopr_pickLaunches(state, side, personality, difficulty) {
     const maxFromSource = isBomber ? 1 : 2;
     const missilesFromSilo = Math.min(maxFromSource, Math.random() < 0.6 ? 2 : 1);
     for (let m = 0; m < missilesFromSilo; m++) {
-      let target = null, targetSide = null;
-      if (personality === "decapitation") {
-        if (siloIdx < siloTargets.length) { target = siloTargets[siloIdx++]; targetSide = wopr_oppSide(side); }
-        else if (cityIdx < cityTargets.length) { target = cityTargets[cityIdx++]; targetSide = wopr_oppSide(side); }
-      } else if (useSilos && siloIdx < siloTargets.length && Math.random() < 0.5) {
-        target = siloTargets[siloIdx++]; targetSide = wopr_oppSide(side);
-      } else if (cityIdx < cityTargets.length) {
-        target = cityTargets[cityIdx++]; targetSide = wopr_oppSide(side);
-      }
-      if (target) launches.push({ siloId: silo.id, targetId: target.id, targetSide, isBomber });
+      // Decapitation goes for silos until they run out; first strike splits its fire.
+      const takeSilo = siloIdx < siloTargets.length
+        && (personality === "decapitation" || (personality === "firstStrike" && Math.random() < 0.5));
+      const target = takeSilo ? siloTargets[siloIdx++] : cityTargets[cityIdx++];
+      if (target) launches.push({ siloId: silo.id, targetId: target.id, targetSide: foe, isBomber });
     }
   }
 
   // Difficulty-based mistakes — easy may target destroyed cities
   if (difficulty === "easy" && launches.length > 0 && Math.random() < 0.25) {
-    const allCities = wopr_getSide(state, wopr_oppSide(side)).cities;
-    const dead = allCities.filter(c => !c.alive);
+    const dead = wopr_getSide(state, foe).cities.filter(c => !c.alive);
     if (dead.length) {
       const idx = Math.floor(Math.random() * launches.length);
-      launches[idx] = { ...launches[idx], targetId: wopr_rand(dead).id };
+      launches[idx] = { ...launches[idx], targetId: pick(dead).id };
     }
   }
 
   return launches;
 }
 
-// ── CPU AI: pass probability (PRD §8.8) ───────────────────────────────────────
+// ── CPU AI: pass probability (REFERENCE §9.7) ───────────────────────────────────────
 function wopr_passProbability(state, side, personality, opponentPassed) {
   const p = WOPR_PERSONALITIES[personality];
   let pp = p.basePass === "rand" ? Math.random() * 0.6 : p.basePass;
   if (opponentPassed) {
-    const mult = personality === "deescalatory" ? 4 :
-                 personality === "defenseHeavy" ? 3 :
-                 personality === "decapitation" ? 2.5 : 2.5;
+    const mult = { deescalatory: 4, defenseHeavy: 3 }[personality] || 2.5;
     pp = Math.min(0.95, pp * mult);
   }
   // Heavy own casualties → escalate de-escalation pressure
@@ -1875,15 +1749,8 @@ function wopr_pickIntercepts(state, side, personality, difficulty, incomingLaunc
   if (incomingLaunches.length === 0) return [];
   const p = WOPR_PERSONALITIES[personality];
 
-  // Cap = max(0, side_max_interceptors - own_missiles_launched_this_step * 3)
-  const ownLaunchCount = (side === "us" ? state.usLaunches : state.ruLaunches).length;
-  const sideMax = wopr_getSide(state, side).maxInterceptors || 20;
-  const cap = Math.max(0, sideMax - ownLaunchCount * 3);
-
-  // Available interceptor pool from alive cities
   const cities = wopr_aliveCities(state, side).map(c => ({ ...c, available: c.interceptors }));
-  let totalAvailable = cities.reduce((n, c) => n + c.available, 0);
-  let totalUsable = Math.min(cap, totalAvailable);
+  let totalUsable = wopr_usableInterceptors(state, side);
   if (totalUsable === 0) return [];
 
   // Score incoming missiles: prioritize highest-pop targets
@@ -1891,8 +1758,8 @@ function wopr_pickIntercepts(state, side, personality, difficulty, incomingLaunc
   const allMissiles = incomingLaunches.map((l, idx) => {
     const tgt = wopr_findTarget(state, l.targetSide, l.targetId);
     const src = wopr_findSource(state, attackerSide, l.siloId);
-    return { idx, launch: l, target: tgt, source: src, value: tgt ? (tgt.pop || 0.3) : 0 };
-  });
+    return { idx, launch: l, target: tgt, source: src, value: tgt?.pop || 0.3 };
+  }).filter(m => m.target?.alive);   // nothing to save if the target is already gone
   // Sort by value desc — highest-value first
   allMissiles.sort((a, b) => b.value - a.value);
 
@@ -1931,106 +1798,86 @@ function wopr_pickIntercepts(state, side, personality, difficulty, incomingLaunc
 }
 
 // ── Resolution ────────────────────────────────────────────────────────────────
+// Which silos are destroyed this round. A silo falls to any shot that gets through, and a fallen
+// silo never fires, so its own shots can't hit anything. That is settled from the outside in:
+// subs and bombers always fire, which decides the silos they hit, which decides the next ones.
+// What's left is silos aimed at each other, where a coin flip says whose missiles land first.
+function wopr_silosHit(shots) {
+  const threats = new Map();   // silo → the launchers whose shots at it would get through
+  for (const { source, target, outcome } of shots) {
+    if (target.kind !== "silo" || !target.alive || outcome !== "hit") continue;
+    threats.set(target, [...(threats.get(target) || []), source]);
+  }
+  const lost = new Set(), open = new Set(threats.keys());
+  const first = Math.random() < 0.5 ? "us" : "ru";
+  const sideOf = silo => shots.find(shot => shot.target === silo).launch.targetSide;
+  while (open.size) {
+    const before = open.size;
+    for (const silo of open) {
+      const live = threats.get(silo).filter(source => !lost.has(source));
+      if (live.some(source => !open.has(source))) { lost.add(silo); open.delete(silo); }
+      else if (!live.length) open.delete(silo);
+    }
+    if (open.size === before) for (const silo of open) if (sideOf(silo) === first) open.delete(silo);
+  }
+  return lost;
+}
+
 function wopr_resolveRound(state) {
   const s = wopr_deepClone(state);
   const log = [];
   s.strikes = [];   // what happened to each launch, for the globe to animate
 
-  // Step 1: silo strikes are immediate (silos hit before launch)
-  const immediateDestroy = (launches, defendSide) => {
-    for (const l of launches) {
-      if (l.targetSide !== defendSide) continue;
-      const silo = wopr_getSide(s, defendSide).silos.find(x => x.id === l.targetId);
-      if (silo?.alive) {
-        silo.alive = false;
-        log.push(`▸ SILO ${silo.name} [${defendSide.toUpperCase()}] HIT BEFORE LAUNCH — disarmed`);
-      }
+  // Step 1: roll every shot. Interceptors only work on missiles, air defense only on bombers.
+  const shots = ["us", "ru"].flatMap(side => s[`${side}Launches`].map((launch, index) => {
+    const def = wopr_oppSide(side);
+    const shot = { side, index, launch, source: wopr_findSource(s, side, launch.siloId),
+      target: wopr_findTarget(s, launch.targetSide, launch.targetId), outcome: "hit", tries: [] };
+    if (launch.isBomber) {
+      shot.reach = wopr_bomberReach(shot.source, shot.target);
+      if (Math.random() > shot.reach) shot.outcome = "shotdown";
+      return shot;
     }
-  };
-  immediateDestroy(s.usLaunches, "ru");
-  immediateDestroy(s.ruLaunches, "us");
-
-  // Step 2: intercepts resolve (only against missile launches; bombers skip this)
-  const resolveIntercepts = (intercepts, launches, defSide) => {
-    const blocked = new Set();
-    for (const ic of intercepts) {
-      if (blocked.has(ic.missileIdx)) continue;
-      // Bomber launches can't be intercepted by city interceptors — silently skip the assignment.
-      if (launches[ic.missileIdx]?.isBomber) continue;
-      const city = wopr_getSide(s, defSide).cities.find(c => c.id === ic.cityId);
-      if (!city?.alive || city.interceptors <= 0) continue;
-      city.interceptors--;
-      if (Math.random() < ic.chance) {
-        blocked.add(ic.missileIdx);
-        log.push(`▸ INTERCEPT [${Math.round(ic.chance*100)}%] — MISSILE NEUTRALIZED`);
-      } else {
-        log.push(`▸ INTERCEPT FAILED [${Math.round(ic.chance*100)}%] — MISSILE THROUGH`);
-      }
+    for (const ic of s[`${def}Intercepts`]) {
+      if (ic.missileIdx !== index || shot.outcome === "intercepted") continue;
+      const stopped = Math.random() < ic.chance;
+      shot.tries.push({ ...ic, stopped });
+      if (stopped) shot.outcome = "intercepted";
     }
-    return blocked;
-  };
-  // usIntercepts defend against ruLaunches; ruIntercepts defend against usLaunches
-  const ruBlocked = resolveIntercepts(s.usIntercepts, s.ruLaunches, "us");
-  const usBlocked = resolveIntercepts(s.ruIntercepts, s.usLaunches, "ru");
+    return shot;
+  }));
 
-  // Step 3: strikes resolve. Bombers roll an AAA-reach check independently.
-  const resolveStrikes = (launches, blocked, defendSide) => {
-    for (let i = 0; i < launches.length; i++) {
-      const l = launches[i];
-      if (l.targetSide !== defendSide) continue;
-      const strike = { side: wopr_oppSide(defendSide), index: i, launch: l, outcome: "hit" };
-      s.strikes.push(strike);
-      if (l.isBomber) {
-        // Distance-based AAA: closer targets are easier to reach (less time over hostile territory).
-        const attacker = (defendSide === "us") ? "ru" : "us";
-        const src = wopr_findSource(s, attacker, l.siloId);
-        const tgt = wopr_findTarget(s, l.targetSide, l.targetId);
-        const reach = wopr_bomberReach(src, tgt);
-        if (Math.random() > reach) {
-          log.push(`▸ BOMBER SHOT DOWN BY AAA [${Math.round(reach*100)}% REACH] — TARGET INTACT`);
-          strike.outcome = "shotdown";
-          continue;
-        }
-      } else if (blocked.has(i)) {
-        // Step 1 already destroyed any targeted silo, so only cities are actually saved here.
-        if (wopr_getSide(s, defendSide).cities.some(c => c.id === l.targetId)) strike.outcome = "intercepted";
-        continue;
-      }
-      const city = wopr_getSide(s, defendSide).cities.find(c => c.id === l.targetId);
-      if (city?.alive) {
-        city.alive = false;
-        const pct = 0.5 + Math.random() * 0.4;
-        city.casualties = Math.round(city.pop * pct * 10) / 10;
-        const verb = l.isBomber ? "BOMBED" : "STRUCK";
-        log.push(`▸ CITY ${city.name} [${defendSide.toUpperCase()}] ${verb} — ${city.casualties.toFixed(1)}M CASUALTIES`);
-      }
-      const silo = wopr_getSide(s, defendSide).silos.find(x => x.id === l.targetId);
-      if (silo?.alive) {
-        silo.alive = false;
-        log.push(`▸ SILO ${silo.name} [${defendSide.toUpperCase()}] DESTROYED`);
-      }
+  // Step 2: silos that are hit lose the missiles they were about to fire.
+  const lost = wopr_silosHit(shots);
+  const flown = shots.filter(shot => !lost.has(shot.source));
+  for (const silo of lost) {
+    silo.alive = false;
+    const grounded = shots.filter(shot => shot.source === silo).length;
+    log.push(`▸ SILO ${silo.name} DESTROYED${grounded ? ` BEFORE LAUNCH — ${wopr_plural(grounded, "MISSILE")} LOST` : ""}`);
+  }
+
+  // Step 3: everything that got off the ground plays out.
+  for (const { side, index, launch, source, target, outcome, tries, reach } of flown) {
+    s.strikes.push({ side, index, launch, outcome });
+    source.launched = true;
+    for (const { cityId, chance, stopped } of tries) {
+      wopr_getSide(s, wopr_oppSide(side)).cities.find(c => c.id === cityId).interceptors--;
+      log.push(`▸ INTERCEPT ${stopped ? "" : "FAILED "}[${Math.round(chance * 100)}%] — MISSILE ${stopped ? "NEUTRALIZED" : "THROUGH"}`);
     }
-  };
-  resolveStrikes(s.usLaunches, usBlocked, "ru");
-  resolveStrikes(s.ruLaunches, ruBlocked, "us");
-
-  // Step 4: mark fired sources (silos, subs, AND bombers)
-  const markFired = (launches, side) => {
-    for (const l of launches) {
-      const src = s[side].silos.find(x => x.id === l.siloId)
-              || s[side].subs.find(x => x.id === l.siloId)
-              || s[side].bombers.find(x => x.id === l.siloId);
-      if (src) src.launched = true;
+    if (outcome === "shotdown")
+      log.push(`▸ BOMBER SHOT DOWN BY AAA [${Math.round(reach * 100)}% REACH]${target.alive ? " — TARGET INTACT" : ""}`);
+    if (outcome === "hit" && target.kind === "city" && target.alive) {
+      target.alive = false;
+      target.casualties = Math.round(target.pop * (0.5 + Math.random() * 0.4) * 10) / 10;
+      log.push(`▸ CITY ${target.name} [${launch.targetSide.toUpperCase()}] ${launch.isBomber ? "BOMBED" : "STRUCK"} — ${target.casualties.toFixed(1)}M CASUALTIES`);
     }
-  };
-  markFired(s.usLaunches, "us");
-  markFired(s.ruLaunches, "ru");
+  }
 
-  // Step 5: track passes for next round's logic
+  // Step 4: track passes for next round's logic
   s.usPassedLast = s.usLaunches.length === 0;
   s.ruPassedLast = s.ruLaunches.length === 0;
 
-  // Step 6: DEFCON — start at 3, drop toward 1 on launches, rise toward 5 in quiet rounds
+  // Step 5: DEFCON — start at 3, drop toward 1 on launches, rise toward 5 in quiet rounds
   // Real DEFCON: 5 = peacetime, 1 = nuclear war imminent.
   const totalLaunched = s.usLaunches.length + s.ruLaunches.length;
   const escalateLabels = {
@@ -2061,7 +1908,7 @@ function wopr_resolveRound(state) {
   s.round++;
   s.log = [...s.log, ...log];
 
-  // Step 7: end conditions
+  // Step 6: end conditions
   const usGone = wopr_isDestroyed(s, "us");
   const ruGone = wopr_isDestroyed(s, "ru");
   const noSources = wopr_aliveSources(s, "us").length === 0 && wopr_aliveSources(s, "ru").length === 0;
@@ -2113,7 +1960,14 @@ function WOPR_Glyph({ kind, color, size = 14 }) {
 }
 
 // ── Field manual / help modal ─────────────────────────────────────────────────
+// A native modal dialog: it traps focus, makes the game behind it inert, and closes on Escape.
 function WOPR_HelpModal({ onClose }) {
+  const ref = useRef(null);
+  useLayoutEffect(() => {   // layout effect, so the cleanup closes it (and returns focus) before removal
+    const dialog = ref.current;
+    dialog.showModal(); dialog.focus(); dialog.scrollTop = 0;
+    return () => dialog.close();
+  }, []);
   const section = (title, children) => (
     <div style={{ marginBottom: 14 }}>
       <div style={{ fontSize: 11, color: WOPR_C.hot, letterSpacing: "0.2em", marginBottom: 6, fontWeight: "bold" }}>{title}</div>
@@ -2127,10 +1981,11 @@ function WOPR_HelpModal({ onClose }) {
     </div>
   );
   return (
-    <div onClick={onClose} role="dialog" aria-modal="true" aria-label="Field manual" style={{
-      position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", zIndex: 200, padding: safePad(16),
-      overflowY: "auto", display: "flex",
-    }}>
+    <dialog ref={ref} tabIndex={-1} aria-label="Field manual" onClick={onClose}
+      onCancel={e => { e.preventDefault(); onClose(); }} style={{
+        position: "fixed", inset: 0, width: "100%", height: "100%", maxWidth: "none", maxHeight: "none", border: 0,
+        background: "rgba(0,0,0,0.85)", padding: safePad(16), overflowY: "auto", display: "flex", outline: "none",
+      }}>
       <div onClick={e => e.stopPropagation()} style={{
         margin: "auto", maxWidth: 480, width: "100%", background: WOPR_C.bg, border: `2px solid ${WOPR_C.bright}`,
         padding: 18, borderRadius: 4, fontFamily: MONO,
@@ -2139,17 +1994,17 @@ function WOPR_HelpModal({ onClose }) {
         {section("THE GLOBE", <>Drag to turn it, pinch or scroll to zoom. Missiles take the short way, which is over the pole.</>)}
         {section("UNITS", <>
           {unit("city", "CITY", "10 a side, 1–3 interceptors each.", WOPR_C.usaCol)}
-          {unit("silo", "SILO", "5–8 a side, 2 missiles. Can be targeted.")}
+          {unit("silo", "SILO", "5–8 a side, 2 missiles. Hit one and it can't fire, even that round.")}
           {unit("sub", "SSBN", "1–3 a side, 2 missiles. Can't be targeted. New patrol position each game.")}
           {unit("bomber", "BOMBER", "2–4 a side, 1 sortie. New base each game.")}
         </>)}
-        {section("EACH ROUND", <>Both sides launch without seeing the other's orders, both assign interceptors, then everything flies at once. Holding fire is always an option.</>)}
-        {section("INTERCEPTS", <>The farther a missile travels, the easier it is to stop: 30% to 95% per interceptor, slightly better from the same region. Stack up to three on one missile. Every missile you launch costs you three interceptors that round.
+        {section("EACH ROUND", <>Both sides launch without seeing the other's orders, both assign interceptors, then everything flies. Shots at silos land first, and a silo that is hit loses its missiles. Holding fire is always an option.</>)}
+        {section("INTERCEPTS", <>The farther a missile travels, the easier it is to stop: 40% to 80% per interceptor, slightly better from the same region. Stack up to three on one missile. Every missile you launch costs you three interceptors that round.
           <div style={{ marginTop: 4, color: WOPR_C.amber }}>Bombers can't be intercepted. Air defenses may still stop them, more often on long flights.</div></>)}
         {section("ENDINGS", <>Lose all ten cities and you lose. Run both arsenals dry and it's a stalemate. Quiet rounds raise DEFCON, and DEFCON 5 is peace.</>)}
         <ActionButton theme={THEMES.wopr} onClick={onClose} style={{ width: "100%" }}>Close</ActionButton>
       </div>
-    </div>
+    </dialog>
   );
 }
 
@@ -2173,12 +2028,14 @@ const WOPR_PHASES = {
   gameover:     { title: "SIMULATION COMPLETE" },
   intro:        { title: "" },
 };
-const wopr_plural = (n, word) => `${n} ${word}${n === 1 ? "" : "S"}`;
+// What the log says as a launch phase ends. Neither count is shown until both sides have committed.
+const wopr_launchReport = s => s.phase === "us_launch" ? ["▸ USA ORDERS SEALED"] : ["us", "ru"].map(side => {
+  const n = s[`${side}Launches`].length;
+  return `▸ ${WOPR_SIDES[side].label} ${n ? `ORDERS ${wopr_plural(n, "MISSILE")}` : "HOLDS FIRE"}`;
+});
 const wopr_capacity = src => (src.kind === "bomber" ? 1 : 2);
 const wopr_shotsLeft = (src, launches) =>
   !src.alive || src.launched ? 0 : wopr_capacity(src) - launches.filter(l => l.siloId === src.id).length;
-const wopr_interceptCap = (state, side) =>
-  Math.max(0, wopr_getSide(state, side).maxInterceptors - state[`${side}Launches`].length * 3);
 
 // Interceptors a city still has free, given the assignments made so far.
 const wopr_freeInterceptors = (city, intercepts) =>
@@ -2203,7 +2060,7 @@ function wopr_assignInterceptor(state, side, intercepts, missileIdx, cityId = nu
 const wopr_arcVariant = (launches, i) =>
   launches.slice(0, i).filter(l => l.siloId === launches[i].siloId && l.targetId === launches[i].targetId).length;
 
-// Turns resolved strikes into the globe's animation script.
+// Turns resolved strikes into the globe's animation script, shots at silos first.
 function wopr_scriptStrikes(before, strikes) {
   return scheduleStrikes(strikes.map(({ side, index, launch, outcome }) => {
     const def = wopr_oppSide(side);
@@ -2218,7 +2075,7 @@ function wopr_scriptStrikes(before, strikes) {
       interceptors: launch.isBomber ? [] : before[`${def}Intercepts`].filter(ic => ic.missileIdx === index)
         .map(ic => before[def].cities.find(c => c.id === ic.cityId)),
     };
-  }).filter(x => x.from && x.to).sort(() => Math.random() - 0.5));
+  }).filter(x => x.from && x.to).sort((a, b) => (b.to.kind === "silo") - (a.to.kind === "silo") || Math.random() - 0.5));
 }
 
 // The intro screen's looping exchange: the awrylabs.com WOPR animation, on a globe.
@@ -2252,7 +2109,11 @@ function WOPR({ onBack }) {
   const ownIntercepts = aSide ? state[`${aSide}Intercepts`] : WOPR_NONE;
   const incoming = phaseKind === "intercept" ? state[`${foe}Launches`] : WOPR_NONE;
   const selectedSource = launching && state.selectedSilo ? wopr_findSource(state, aSide, state.selectedSilo) : null;
-  const cap = intercepting ? wopr_interceptCap(state, aSide) : 0;
+  const cap = intercepting ? wopr_usableInterceptors(state, aSide) : 0;
+
+  // The primary button changes meaning with the phase, so ignore the second half of a double-tap.
+  const phaseAt = useRef(0);
+  useLayoutEffect(() => { phaseAt.current = performance.now(); }, [phase]);
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
@@ -2276,12 +2137,10 @@ function WOPR({ onBack }) {
     const mode = state[`${aSide}Mode`], personality = state[`${aSide}Personality`];
     const spectating = state.usMode !== "human" && state.ruMode !== "human";
     const t = setTimeout(() => setState(s => {
-      const name = aSide.toUpperCase();
+      const name = WOPR_SIDES[aSide].label;
       if (phaseKind === "launch") {
-        const launches = wopr_pickLaunches(s, aSide, personality, mode);
-        return wopr_advance({ ...s, [`${aSide}Launches`]: launches }, launches.length
-          ? `▸ ${name} LAUNCHES ${wopr_plural(launches.length, "MISSILE")} [${WOPR_PERSONALITY_LABELS[personality]}]`
-          : `▸ ${name} PASSES — AWAITING OPPONENT RESPONSE`);
+        const ordered = { ...s, [`${aSide}Launches`]: wopr_pickLaunches(s, aSide, personality, mode) };
+        return wopr_advance(ordered, ...wopr_launchReport(ordered));
       }
       const intercepts = wopr_pickIntercepts(s, aSide, personality, mode, s[`${foe}Launches`]);
       return wopr_advance({ ...s, [`${aSide}Intercepts`]: intercepts }, intercepts.length
@@ -2291,8 +2150,8 @@ function WOPR({ onBack }) {
     return () => clearTimeout(t);
   }, [phase, human]);
 
-  function wopr_advance(s, msg) {
-    return { ...s, phase: WOPR_PHASES[s.phase].next, selectedSilo: null, selectedInterceptCity: null, log: [...s.log, msg] };
+  function wopr_advance(s, ...msgs) {
+    return { ...s, phase: WOPR_PHASES[s.phase].next, selectedSilo: null, selectedInterceptCity: null, log: [...s.log, ...msgs] };
   }
 
   // ── Handlers ────────────────────────────────────────────────────────────────
@@ -2342,17 +2201,16 @@ function WOPR({ onBack }) {
   });
   // Baseline plan: biggest cities first, `each` interceptors per missile, until the cap.
   const autoAssign = each => setIntercepts((_, s) => {
-    const value = l => wopr_findTarget(s, l.targetSide, l.targetId)?.pop || 0.3;
-    const order = incoming.map((l, idx) => ({ idx, v: value(l) })).sort((a, b) => b.v - a.v);
+    const order = incoming.map((l, idx) => ({ idx, target: wopr_findTarget(s, l.targetSide, l.targetId) }))
+      .filter(m => m.target?.alive).sort((a, b) => (b.target.pop || 0.3) - (a.target.pop || 0.3));
     let plan = [];
     for (const { idx } of order) for (let n = 0; n < each; n++) plan = wopr_assignInterceptor(s, aSide, plan, idx) || plan;
     return plan;
   });
 
   function confirmPhase() {
-    setState(s => wopr_advance(s, launching
-      ? (s[`${aSide}Launches`].length ? `▸ ${WOPR_SIDES[aSide].label} LAUNCHES ${wopr_plural(s[`${aSide}Launches`].length, "MISSILE")}` : `▸ ${WOPR_SIDES[aSide].label} HOLDS FIRE`)
-      : `▸ ${WOPR_SIDES[aSide].label} ASSIGNS ${wopr_plural(s[`${aSide}Intercepts`].length, "INTERCEPTOR")}`));
+    setState(s => wopr_advance(s, ...(launching ? wopr_launchReport(s)
+      : [`▸ ${WOPR_SIDES[aSide].label} ASSIGNS ${wopr_plural(s[`${aSide}Intercepts`].length, "INTERCEPTOR")}`])));
   }
 
   function handlePick(hit) {
@@ -2374,7 +2232,7 @@ function WOPR({ onBack }) {
         const free = isCity ? (own ? wopr_freeInterceptors(x, ownIntercepts) : x.interceptors) : 0;
         return {
           ...x, side, targetable, interceptors: free,
-          pickable: loaded || targetable || (own && intercepting && isCity && free > 0),
+          pickable: loaded || targetable || (own && intercepting && isCity && free > 0 && ownIntercepts.length < cap),
           selected: own && (x.id === state.selectedSilo || x.id === state.selectedInterceptCity),
           badge: !launching ? 0 : ownLaunches.filter(l => l.siloId === x.id || (!own && l.targetId === x.id)).length,
         };
@@ -2443,9 +2301,7 @@ function WOPR({ onBack }) {
         <div style={{ fontSize: "clamp(16px, 5vw, 20px)", color: WOPR_C.hot, letterSpacing: "0.08em", fontWeight: "bold",
           textShadow: `0 0 10px ${WOPR_C.hot}`, marginTop: 4 }}>GLOBAL THERMONUCLEAR WAR</div>
         <div style={{ fontSize: 11, color: WOPR_C.mid, letterSpacing: "0.2em", marginBottom: short ? 0 : 8 }}>SHALL WE PLAY A GAME?</div>
-        <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={uiMode} onChange={setUiMode} theme={theme} />
-        <SegBar label="Difficulty" options={DIFFICULTIES} labels={DIFF_LABELS} value={uiDifficulty} onChange={setUiDifficulty}
-          theme={theme} colorFor={d => DIFF_COLORS[d]} hidden={uiMode === "vs-human"} />
+        <SetupBars theme={theme} mode={uiMode} onMode={setUiMode} difficulty={uiDifficulty} onDifficulty={setUiDifficulty} />
         <SegBar label="Your side" options={["us", "ru"]} labels={{ us: "Play USA", ru: "Play USSR" }} value={humanSide}
           onChange={setHumanSide} theme={theme} colorFor={s => WOPR_SIDES[s].color} hidden={uiMode !== "vs-cpu"} />
       </div>
@@ -2453,32 +2309,30 @@ function WOPR({ onBack }) {
   }
 
   function renderLaunch() {
-    const sources = [...state[aSide].silos, ...state[aSide].subs, ...state[aSide].bombers].filter(s => s.alive && !s.launched);
+    const sources = wopr_aliveSources(state, aSide), left = wopr_usableInterceptors(state, aSide);
     const targets = [...wopr_aliveCities(state, foe), ...wopr_aliveSilos(state, foe)];
-    const launchers = (
-      <div style={wrap}>
-        {sources.map(s => {
-          const left = wopr_shotsLeft(s, ownLaunches);
-          return chip({ key: s.id, kind: s.kind, label: s.name, extra: "●".repeat(left), active: s.id === state.selectedSilo,
-            disabled: left < 1, onClick: () => selectSource(s.id) });
-        })}
-      </div>
-    );
     return <>
       {heading(selectedSource
-        ? `${wopr_label(selectedSource)}: PICK A TARGET, ${wopr_shotsLeft(selectedSource, ownLaunches)} LEFT`
+        ? `${selectedSource.name} (${WOPR_KIND_TAG[selectedSource.kind]}): PICK A TARGET, ${wopr_shotsLeft(selectedSource, ownLaunches)} LEFT`
         : sources.length ? "PICK A LAUNCHER, ON THE GLOBE OR HERE" : "NOTHING LEFT TO LAUNCH", WOPR_C.hot)}
-      {selectedSource ? <>
+      {selectedSource && <>
         <div style={wrap}>
           {targets.map(t => chip({ key: t.id, kind: t.kind, color: t.kind === "city" ? WOPR_SIDES[foe].color : undefined, label: t.name,
             extra: [t.pop && `${t.pop}M`, ownLaunches.some(l => l.targetId === t.id) && `×${ownLaunches.filter(l => l.targetId === t.id).length}`].filter(Boolean).join(" "),
             onClick: () => fireAt(t.id) }))}
         </div>
         {heading("OR SWITCH LAUNCHER")}
-        {launchers}
-      </> : launchers}
-      {ownLaunches.length > 0 && heading(`ORDERS (${ownLaunches.length}) · LEAVES ${wopr_interceptCap(state, aSide)} INTERCEPTORS THIS ROUND`,
-        wopr_interceptCap(state, aSide) ? WOPR_C.mid : WOPR_C.amber)}
+      </>}
+      {/* Always at this position in the tree, so picking a launcher doesn't drop keyboard focus. */}
+      <div style={wrap}>
+        {sources.map(s => {
+          const shots = wopr_shotsLeft(s, ownLaunches);
+          return chip({ key: s.id, kind: s.kind, label: s.name, extra: "●".repeat(shots), active: s.id === state.selectedSilo,
+            disabled: shots < 1, onClick: () => selectSource(s.id) });
+        })}
+      </div>
+      {ownLaunches.length > 0 && heading(`ORDERS (${ownLaunches.length}) · LEAVES ${wopr_plural(left, "INTERCEPTOR")} THIS ROUND`,
+        left ? WOPR_C.mid : WOPR_C.amber)}
       {ownLaunches.map((l, i) => {
         const src = wopr_findSource(state, aSide, l.siloId), tgt = wopr_findTarget(state, l.targetSide, l.targetId);
         return (
@@ -2496,7 +2350,7 @@ function WOPR({ onBack }) {
     const city = state[aSide].cities.find(c => c.id === state.selectedInterceptCity);
     return <>
       {heading(!incoming.length ? "NO INBOUND MISSILES"
-        : city ? `${city.name} READY: PICK A MISSILE` : !cap ? `${incoming.length} INBOUND · LAUNCHED TOO MANY TO DEFEND`
+        : city ? `${city.name} READY: PICK A MISSILE` : !cap ? `${incoming.length} INBOUND · ${wopr_interceptCap(state, aSide) ? "NO INTERCEPTORS LEFT" : "LAUNCHED TOO MANY TO DEFEND"}`
         : `${incoming.length} INBOUND · ${ownIntercepts.length}/${cap} INTERCEPTORS USED`, WOPR_C.hot)}
       {incoming.some(l => !l.isBomber) && (
         <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
@@ -2509,11 +2363,12 @@ function WOPR({ onBack }) {
         const tgt = wopr_findTarget(state, l.targetSide, l.targetId), src = wopr_findSource(state, foe, l.siloId);
         const guards = ownIntercepts.filter(ic => ic.missileIdx === i);
         const stop = 1 - guards.reduce((p, ic) => p * (1 - ic.chance), 1);
+        const waiting = ownLaunches.filter(o => o.siloId === l.targetId).length;   // what a silo hit would cost
         return (
           <div key={i} style={row}>
             <span style={{ color: WOPR_C.red, fontWeight: "bold", minWidth: 22 }}>#{i + 1}</span>
             <span style={{ flex: 1 }}>
-              <strong style={{ color: "#fff" }}>{tgt.name}</strong> {tgt.pop ? `${tgt.pop}M` : "SILO"}
+              <strong style={{ color: "#fff" }}>{tgt.name}</strong> {!tgt.alive ? "ALREADY DESTROYED" : tgt.pop ? `${tgt.pop}M` : `SILO${waiting ? `, ${wopr_plural(waiting, "MISSILE")} WAITING` : ""}`}
               <span style={{ display: "block", color: WOPR_C.mid }}>from {src.name}</span>
             </span>
             {l.isBomber ? <span style={{ color: WOPR_C.amber }}>BOMBER, NO INTERCEPT</span> : <>
@@ -2525,6 +2380,15 @@ function WOPR({ onBack }) {
           </div>
         );
       })}
+      {cap > 0 && incoming.some(l => !l.isBomber) && <>
+        {heading("SEND FROM A CHOSEN CITY (OPTIONAL)")}
+        <div style={wrap}>
+          {wopr_aliveCities(state, aSide).filter(c => wopr_freeInterceptors(c, ownIntercepts) > 0).map(c => chip({
+            key: c.id, kind: "city", color: WOPR_SIDES[aSide].color, label: c.name, extra: "●".repeat(wopr_freeInterceptors(c, ownIntercepts)),
+            active: c.id === state.selectedInterceptCity, disabled: ownIntercepts.length >= cap,
+            onClick: () => handlePick({ type: "site", site: { id: c.id, side: aSide } }) }))}
+        </div>
+      </>}
     </>;
   }
 
@@ -2618,7 +2482,7 @@ function WOPR({ onBack }) {
             </div>
           </>}
         </div>
-        {primary && <ActionButton theme={theme} solid onClick={primary[1]} style={{ width: "100%", maxWidth: 720, margin: "0 auto", flexShrink: 0 }}>{primary[0]}</ActionButton>}
+        {primary && <ActionButton theme={theme} solid onClick={() => { if (performance.now() - phaseAt.current > 400) primary[1](); }} style={{ width: "100%", maxWidth: 720, margin: "0 auto", flexShrink: 0 }}>{primary[0]}</ActionButton>}
       </div>
       {showHelp && <WOPR_HelpModal onClose={() => setShowHelp(false)} />}
     </div>
@@ -2635,7 +2499,6 @@ const GAMES = [
     label: "Tic-Tac-Toe",
     desc: "Classic 3×3 — first to three wins",
     icon: "✕ ○",
-    bg: "#0a0a0a",
     accent: "#4ade80",
   },
   {
@@ -2644,7 +2507,6 @@ const GAMES = [
     desc: "Drop pieces, connect four to win",
     icon: "⬤\n⬤",
     iconLineHeight: 1.4,
-    bg: "#080c14",
     accent: "#ef4444",
   },
   {
@@ -2652,7 +2514,6 @@ const GAMES = [
     label: "Dots & Boxes",
     desc: "Draw edges, claim boxes — Édouard Lucas, 1889",
     icon: "· ·\n· ·",
-    bg: "#111009",
     accent: "#c8b89a",
   },
   {
@@ -2660,7 +2521,6 @@ const GAMES = [
     label: "Go",
     desc: "Ancient territory game — 5×5 / 7×7 / 9×9",
     icon: "囲棋",
-    bg: "#1a1208",
     accent: "#8a7a40",
   },
   {
@@ -2669,7 +2529,6 @@ const GAMES = [
     desc: "WOPR simulation — human or CPU each side",
     icon: "☢",
     iconSize: 44,
-    bg: "#000900",
     accent: "#00ff41",
   },
 ];
@@ -2702,14 +2561,14 @@ function Menu({ onSelect }) {
             padding: short ? "8px 16px" : "clamp(12px, 2.2vh, 20px) 18px", cursor: "pointer", textAlign: "left",
             fontFamily: MONO, color: "#fff", display: "flex", alignItems: "center", gap: 16,
           }}>
-            <div style={{ fontSize: game.iconSize || 22, letterSpacing: "0.1em", color: game.accent, minWidth: 52, textAlign: "center", whiteSpace: "pre", lineHeight: game.iconLineHeight || 1.15 }}>
+            <div aria-hidden="true" style={{ fontSize: game.iconSize || 22, letterSpacing: "0.1em", color: game.accent, minWidth: 52, textAlign: "center", whiteSpace: "pre", lineHeight: game.iconLineHeight || 1.15 }}>
               {game.icon}
             </div>
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 14, fontWeight: "bold", letterSpacing: "0.06em", marginBottom: 4 }}>{game.label}</div>
               <div style={{ fontSize: 11, color: "#ddd", letterSpacing: "0.04em" }}>{game.desc}</div>
             </div>
-            <div style={{ fontSize: 20, color: game.accent, fontWeight: "bold" }}>›</div>
+            <div aria-hidden="true" style={{ fontSize: 20, color: game.accent, fontWeight: "bold" }}>›</div>
           </button>
         ))}
       </div>
@@ -2721,6 +2580,14 @@ function Menu({ onSelect }) {
 
 export default function GameRoom() {
   const [screen, setScreen] = useState("menu");
+
+  // Swapping screens removes whatever had focus, so hand it to the new screen's first button.
+  const shown = useRef(screen);
+  useEffect(() => {
+    if (shown.current === screen) return;
+    shown.current = screen;
+    document.querySelector("#root button")?.focus();
+  }, [screen]);
 
   if (screen === "ttt")  return <TicTacToe    onBack={() => setScreen("menu")} />;
   if (screen === "c4")   return <Connect4     onBack={() => setScreen("menu")} />;

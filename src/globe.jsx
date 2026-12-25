@@ -166,7 +166,7 @@ function createGlobe(canvas, callbacks) {
     const sx = x * k, sy = y * k;
     const above = p[0] * p[0] + p[1] * p[1] + p[2] * p[2] > 1.0001;
     const hidden = z < HORIZON && (!above || sx * sx + sy * sy < R * R);
-    return { x: cx + sx, y: cy - sy, hidden, z };
+    return { x: cx + sx, y: cy - sy, hidden };
   }
   // Zoom that brings every point in `fit` inside the canvas from the view's centre.
   function fitZoom(v) {
@@ -190,7 +190,7 @@ function createGlobe(canvas, callbacks) {
     if (instant || calm.matches) { cam = to; move = null; return; }
     const hop = angleBetween(toVec(cam.lat, cam.lon), toVec(to.lat, to.lon));
     const turn = wrapLon(to.lon - cam.lon);
-    if (hop < 0.01 && Math.abs(Math.log(to.zoom / cam.zoom)) < 0.02) return;
+    if (hop < 0.01 && Math.abs(Math.log(to.zoom / cam.zoom)) < 0.02) { cam = to; move = null; return; }
     move = { from: { ...cam }, to, turn, hop, start: performance.now(), dur: 500 + 550 * hop };
   }
   function stepCamera(now, dt) {
@@ -228,20 +228,26 @@ function createGlobe(canvas, callbacks) {
     }
     ctx.globalAlpha = 1;
   }
-  function disc(r) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); }
+  function circle(x, y, r) { ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); }
+  // Extends the path to p, lifting the pen while p is behind the globe. Returns whether it's down.
+  function plot(p, pen) {
+    if (p.hidden) return false;
+    if (pen) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y);
+    return true;
+  }
   function drawOcean() {
     const halo = ctx.createRadialGradient(cx, cy, R * 0.97, cx, cy, R * 1.2);
     halo.addColorStop(0, "rgba(60,255,130,0.5)");
     halo.addColorStop(0.18, "rgba(20,220,90,0.2)");
     halo.addColorStop(1, "rgba(0,120,50,0)");
     ctx.fillStyle = halo;
-    disc(R * 1.2); ctx.fill();
+    circle(cx, cy, R * 1.2); ctx.fill();
     const sea = ctx.createRadialGradient(cx - R * 0.35, cy - R * 0.4, R * 0.05, cx, cy, R);
     sea.addColorStop(0, "#053a24");
     sea.addColorStop(0.55, "#02200f");
     sea.addColorStop(1, "#000d05");
     ctx.fillStyle = sea;
-    disc(R); ctx.fill();
+    circle(cx, cy, R); ctx.fill();
   }
   function drawGraticule() {
     ctx.strokeStyle = "rgba(0,200,80,0.17)";
@@ -249,12 +255,7 @@ function createGlobe(canvas, callbacks) {
     ctx.beginPath();
     for (const line of GRATICULE) {
       let pen = false;
-      for (const v of line) {
-        const p = project(v);
-        if (p.hidden) { pen = false; continue; }
-        if (pen) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y);
-        pen = true;
-      }
+      for (const v of line) pen = plot(project(v), pen);
     }
     ctx.stroke();
   }
@@ -295,12 +296,7 @@ function createGlobe(canvas, callbacks) {
   function traceCoast(ring) {
     let pen = false;
     const n = ring.vecs.length;
-    for (let i = 0; i <= n; i++) {
-      const p = project(ring.vecs[i % n]);
-      if (p.hidden) { pen = false; continue; }
-      if (pen && !ring.seam[(i - 1 + n) % n]) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y);
-      pen = true;
-    }
+    for (let i = 0; i <= n; i++) pen = plot(project(ring.vecs[i % n]), pen && !ring.seam[(i - 1 + n) % n]);
   }
   function drawLand() {
     const f = basis.f;
@@ -321,10 +317,10 @@ function createGlobe(canvas, callbacks) {
     dark.addColorStop(0.7, "rgba(0,8,3,0.16)");
     dark.addColorStop(1, "rgba(0,8,3,0.62)");
     ctx.fillStyle = dark;
-    disc(R); ctx.fill();
+    circle(cx, cy, R); ctx.fill();
     ctx.strokeStyle = "rgba(120,255,170,0.55)";
     ctx.lineWidth = 1.2;
-    disc(R); ctx.stroke();
+    circle(cx, cy, R); ctx.stroke();
   }
 
   // ── Flight paths ──
@@ -334,10 +330,7 @@ function createGlobe(canvas, callbacks) {
     ctx.beginPath();
     for (let i = 0; i <= n; i++) {
       const t = t0 + ((t1 - t0) * i) / n;
-      const p = project(surface ? slerp(f.a, f.b, f.ang, t) : flightPoint(f, t));
-      if (p.hidden) { pen = false; continue; }
-      if (pen) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y);
-      pen = true;
+      pen = plot(project(surface ? slerp(f.a, f.b, f.ang, t) : flightPoint(f, t)), pen);
     }
     ctx.stroke();
   }
@@ -360,7 +353,7 @@ function createGlobe(canvas, callbacks) {
     const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
     g.addColorStop(0, color); g.addColorStop(1, "rgba(0,0,0,0)");
     ctx.globalAlpha = alpha; ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+    circle(p.x, p.y, r); ctx.fill();
     ctx.globalAlpha = 1;
   }
   function drawWarhead(f, t, color) {
@@ -368,7 +361,7 @@ function createGlobe(canvas, callbacks) {
     if (p.hidden) return p;
     glowDot(p, 11, color, 0.75);
     ctx.fillStyle = PALETTE.pale;
-    ctx.beginPath(); ctx.arc(p.x, p.y, 2.6, 0, Math.PI * 2); ctx.fill();
+    circle(p.x, p.y, 2.6); ctx.fill();
     return p;
   }
 
@@ -398,7 +391,7 @@ function createGlobe(canvas, callbacks) {
     for (const { arc, p } of heads) {
       const by = p.y - 14;
       ctx.fillStyle = PALETTE.ink; ctx.strokeStyle = arc.guards ? PALETTE.hot : arc.color; ctx.lineWidth = 1.4;
-      ctx.beginPath(); ctx.arc(p.x, by, 8.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      circle(p.x, by, 8.5); ctx.fill(); ctx.stroke();
       text(String(arc.index + 1), p.x, by + 3.5, arc.color, 10, "center");
       if (arc.guards) text(`×${arc.guards}`, p.x + 11, by + 3.5, PALETTE.hot, 10, "left");
       if (!arc.muted) missileSpots.push({ x: p.x, y: by + 5, index: arc.index });
@@ -448,7 +441,7 @@ function createGlobe(canvas, callbacks) {
         const col = PALETTE[site.side];
         glowDot(p, 12 * s, col, 0.38);
         ctx.fillStyle = col; ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 4.6 * s, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        circle(p.x, p.y, 4.6 * s); ctx.fill(); ctx.stroke();
         for (let k = 0; k < site.interceptors; k++) {
           ctx.fillStyle = PALETTE.pale;
           ctx.fillRect(p.x + (k - (site.interceptors - 1) / 2) * 4.4 * s - 1.2, p.y - 9.5 * s, 2.4, 2.4);
@@ -461,12 +454,12 @@ function createGlobe(canvas, callbacks) {
       ctx.globalAlpha = 1;
       if (site.targetable) {
         ctx.strokeStyle = PALETTE.red; ctx.globalAlpha = 0.45 + 0.4 * pulse; ctx.lineWidth = 1.4;
-        ctx.beginPath(); ctx.arc(p.x, p.y, 11 * s, 0, Math.PI * 2); ctx.stroke();
+        circle(p.x, p.y, 11 * s); ctx.stroke();
         ctx.globalAlpha = 1;
       }
       if (site.selected) {
         ctx.strokeStyle = PALETTE.hot; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.arc(p.x, p.y, (12 + 4 * pulse) * s, 0, Math.PI * 2); ctx.stroke();
+        circle(p.x, p.y, (12 + 4 * pulse) * s); ctx.stroke();
       }
       if (site.badge > 0) text(`×${site.badge}`, p.x + 9 * s, p.y - 6 * s, PALETTE.hot, 10, "left");
     });
@@ -506,10 +499,7 @@ function createGlobe(canvas, callbacks) {
     let pen = false;
     for (let i = 0; i <= 40; i++) {
       const q = (i / 40) * Math.PI * 2, c = Math.cos(q) * sa, s = Math.sin(q) * sa;
-      const p = project([0, 1, 2].map(k => center[k] * ca + u[k] * c + v[k] * s));
-      if (p.hidden) { pen = false; continue; }
-      if (pen) ctx.lineTo(p.x, p.y); else ctx.moveTo(p.x, p.y);
-      pen = true;
+      pen = plot(project([0, 1, 2].map(k => center[k] * ca + u[k] * c + v[k] * s)), pen);
     }
     ctx.stroke(); ctx.globalAlpha = 1;
   }
@@ -544,7 +534,7 @@ function createGlobe(canvas, callbacks) {
         if (!p.hidden && q < 1) {
           glowDot(p, 8 + 20 * q, col, (1 - q) * 0.95);
           ctx.strokeStyle = col; ctx.globalAlpha = 1 - q; ctx.lineWidth = 1.5;
-          ctx.beginPath(); ctx.arc(p.x, p.y, 4 + 22 * Math.sqrt(q), 0, Math.PI * 2); ctx.stroke(); ctx.globalAlpha = 1;
+          circle(p.x, p.y, 4 + 22 * Math.sqrt(q)); ctx.stroke(); ctx.globalAlpha = 1;
         }
         continue;
       }
@@ -597,6 +587,7 @@ function createGlobe(canvas, callbacks) {
   }
   function setZoom(z) { cam.zoom = clamp(z, 0.7, 7); move = null; userMoved = true; }
   function onDown(e) {
+    if (e.button) return;                    // right and middle clicks must not pick or fire
     canvas.setPointerCapture(e.pointerId);
     pointers.set(e.pointerId, local(e));
     if (pointers.size === 1) dragDist = 0;
@@ -604,6 +595,8 @@ function createGlobe(canvas, callbacks) {
   }
   function onMove(e) {
     const pt = local(e), was = pointers.get(e.pointerId);
+    // Still down as far as we know, but no button is: the browser swallowed the release.
+    if (was && !e.buttons) { onUp({ pointerId: e.pointerId, type: "pointercancel" }); return; }
     if (!was) {
       let near = 16; hover = null;
       scene.sites.forEach((site, i) => {
@@ -630,7 +623,7 @@ function createGlobe(canvas, callbacks) {
   }
   function onUp(e) {
     const had = pointers.delete(e.pointerId);
-    if (pointers.size) return;
+    if (pointers.size) { pinch = 0; return; }   // the remaining pair, if any, starts a fresh pinch
     canvas.style.cursor = "grab";
     if (!had || dragDist >= 8 || e.type === "pointercancel") return;
     const hit = pickAt(local(e), e.pointerType === "mouse" ? 18 : 28);
@@ -650,6 +643,7 @@ function createGlobe(canvas, callbacks) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     if (view && !userMoved) lookAt(view, true);
     last = 0;
+    cancelAnimationFrame(raf); frame(performance.now());   // resizing cleared the canvas; redraw before it paints
   });
   ro.observe(canvas);
   raf = requestAnimationFrame(frame);
@@ -661,7 +655,7 @@ function createGlobe(canvas, callbacks) {
       siteVecs = next.sites.map(s => toVec(s.lat, s.lon));
       arcFlights = next.arcs.map(a => makeFlight(a.from, a.to, a.kind, a.variant));
     },
-    setBattle(b, loop) { battle = b ? { ...b, loop, start: performance.now() } : null; },
+    setBattle(b, loop) { battle = b && !calm.matches ? { ...b, loop, start: performance.now() } : null; },
     destroy() {
       cancelAnimationFrame(raf); ro.disconnect();
       for (const [k, fn] of Object.entries(listeners)) canvas.removeEventListener(k, fn);

@@ -27,6 +27,7 @@ wopr/
 ├── package-lock.json               # tracked for reproducible installs
 ├── vite.config.js                  # base: "/" (custom domain)
 ├── REFERENCE.md                    # this file
+├── CLAUDE.md                       # agent guide: orientation, build, conventions
 ├── README.md
 └── .gitignore                      # ignores node_modules/, dist/, .claude/, .vscode/, .idea/, .DS_Store
 ```
@@ -39,7 +40,7 @@ Editor-local config (`.claude/`, `.vscode/`, `.idea/`) is gitignored — keep yo
 
 | Field | Value |
 |---|---|
-| Framework | React 18 with hooks (`useState`, `useEffect`, `useRef`, `useMemo`) |
+| Framework | React 18 with hooks (`useState`, `useEffect`, `useLayoutEffect`, `useRef`, `useMemo`) |
 | Build | Vite 5 + `@vitejs/plugin-react` |
 | Styling | **Inline styles only** — no Tailwind, no CSS files, no CSS modules. `index.html` holds a few global rules inline styles can't express (hover, focus ring, touch behavior) |
 | Rendering | SVG for the four board games, 2D canvas for the war game globe, HTML for menus and chrome |
@@ -68,18 +69,20 @@ GameRoom (default export, root router)
 
 Every screen works from a 320px phone to a desktop monitor, in either orientation, and re-flows live on rotation without losing the game.
 
-- **`useLayout()`** returns `{ w, h, wide, short, tight }`. `wide` (at least 560px across and at least as wide as tall) is the only structural switch: side-by-side when true, stacked when false. `short` and `tight` only trim spacing and optional text.
+- **`useLayout()`** returns `{ w, h, wide, short, tight }`. `wide` (at least 560px across and at least as wide as tall) is the only structural switch: side-by-side when true, stacked when false. `short` and `tight` only trim spacing and optional text. The menu is the exception: two columns at 560px or wider, in any orientation.
 - **`GameShell`** frames the four board games. Stacked: top bar, setup, status, scores, board, actions. Wide: the board fills the left at full height and everything else sits in a side panel that scrolls if it must.
 - **Boards have no fixed pixel size.** `BoardSvg` fills whatever space the shell has left and scales through its `viewBox`. Constants like `C4_CELL` are viewBox units, not screen pixels.
 - The war game has its own frame (globe plus panel) built on the same `wide` switch. Its primary button is pinned, so it never scrolls out of reach.
 - Heights use `100dvh`, and `safePad()` keeps content clear of notches and home indicators.
 - Controls are at least 34px tall.
 
+**Keyboard and screen readers.** Every cell, column, edge and point on the four boards gets its props from `tapTarget()`: Tab reaches it, Enter or Space plays it, and its label says what is there. Use it for any new board. The war game's canvas can't do this, so its panel carries the same actions (§9.1). Changing screens moves focus to the new screen's first button.
+
 ### 4.2 Typography
 
 - Font: `'Courier New', monospace` everywhere
-- Letter-spacing: 0.1em – 0.5em for headings/labels (gives a CRT-terminal feel)
-- Title case for game names; UPPERCASE WITH SPACING for labels
+- Letter-spacing: 0.04em – 0.35em for headings/labels (gives a CRT-terminal feel)
+- Game names are title case on the menu and uppercase in-game; labels are UPPERCASE WITH SPACING
 
 ### 4.3 Color palette per game
 
@@ -94,15 +97,16 @@ Each game has its own background and accent color so visual identity differentia
 | Go | `#1a1208` | `#8a7a40` gold (board: `#c8a96e` wood) |
 | WOPR | `#000900` | `#00ff41` phosphor green |
 
-Within WOPR, four extra 8-bit accent colors distinguish unit types (see §9.3).
+Within WOPR, three extra 8-bit accent colors distinguish unit types (see §9.3).
 
 ### 4.4 Shared UI primitives (defined once, used across games)
 
 - **`THEMES`** — per-game chrome colors. `dim` is the quietest text color allowed.
 - **`TopBar`** — "← Menu", the awryLabs credit, and an optional help button.
-- **`SegBar`** — segmented toggle for mode, difficulty, board size and side.
-- **`ActionButton`**, **`Scoreboard`**, **`BoardSvg`**, **`GameShell`**.
-- **`MODES`, `MODE_LABELS`, `DIFFICULTIES`, `DIFF_LABELS`, `DIFF_COLORS`** — shared constants.
+- **`SegBar`** — segmented toggle for mode, difficulty, board size and side. Tapping the option already selected does nothing, so it can't wipe a game.
+- **`SetupBars`** — the mode and difficulty `SegBar`s every game starts with.
+- **`ActionButton`**, **`Scoreboard`**, **`BoardSvg`**, **`GameShell`**, **`tapTarget`**.
+- **`MODES`, `MODE_LABELS`, `PLAYER_LABELS`, `DIFFICULTIES`, `DIFF_LABELS`, `DIFF_COLORS`** — shared constants.
 
 ### 4.5 Stable config layout
 
@@ -110,7 +114,7 @@ A `SegBar` that doesn't apply (difficulty in vs-Human mode, for example) is pass
 
 ### 4.6 Win/turn message grammar
 
-The human player is labeled **PLAYER** (not "YOU") so all generated messages read naturally: "PLAYER's turn", "PLAYER wins!", "PLAYER goes first". This is consistent across all four non-WOPR games.
+In vs CPU the human is **PLAYER** (not "YOU") and the opponent CPU, so messages read naturally: "PLAYER wins!". vs Human uses P1/P2; CPU vs CPU uses CPU 1/CPU 2. All of them come from `PLAYER_LABELS`.
 
 ## 5. Tic-Tac-Toe
 
@@ -118,11 +122,11 @@ Standard 3×3. Three modes: vs CPU, vs Human (pass-and-play), CPU vs CPU.
 
 **AI levels:**
 - **Easy** — 90% random plays; rarely takes wins or blocks.
-- **Medium** — Always wins-in-1, blocks losing-in-1, then heuristic centre→corners→random.
-- **Hard** — Same as Medium with no random fallback.
+- **Medium** — Always wins-in-1 and blocks losing-in-1. Otherwise half the time centre then corners, half the time random.
+- **Hard** — Same wins and blocks, then always centre, then corners, then a random edge.
 - **Impossible** — Full minimax; never loses.
 
-Score tally per side persists across games until mode changes. Win flashes the winning line; the player who didn't go first last game goes first next game.
+Score tally per side persists across games until mode changes. The winning line is highlighted. In vs CPU the first move alternates each game; in the other modes X starts.
 
 Function namespace: `ttt*` (`tttCheckWinner`, `tttGetCpuMove`, `tttMinimax`).
 
@@ -130,13 +134,15 @@ Function namespace: `ttt*` (`tttCheckWinner`, `tttGetCpuMove`, `tttMinimax`).
 
 Standard 7×6 vertical drop. Animated piece drop with quadratic easing.
 
-**AI levels** (depth-N alpha-beta with center-first move ordering):
+**AI levels** (immediate win or block first, then a depth-N win/draw/loss minimax with early exit and a per-move memo of positions already searched):
 - **Easy** — 50% random move, 50% depth-2.
 - **Medium** — depth-4.
 - **Hard** — depth-6.
 - **Impossible** — depth-8.
 
 Move ordering: center column first (`[3,2,4,1,5,0,6]`) — faster cutoffs.
+
+A falling piece only lands on the board it was dropped on: resetting, changing mode or leaving cancels the drop.
 
 The AI prefers any non-losing move; among non-losers it picks the one with the highest leaf-counted win rate (random tiebreak). This avoids both blunders and overly drawish play.
 
@@ -179,11 +185,11 @@ Three board sizes (5×5, 7×7, 9×9). Three difficulty levels (Easy / Medium / H
 **AI**:
 - **Easy** — Random legal move that isn't self-atari or own-territory fill.
 - **Medium** — Captures > atari escapes > top-3 heuristic-ranked safe moves.
-- **Hard** — Best capture (max stones taken) > best atari escape > top-2 ranked moves. Heuristic combines centrality, group liberties, and territory estimate.
+- **Hard** — Best capture (max stones taken) > one of the top-2 atari escapes > one of the top-2 ranked moves. Heuristic combines centrality, group liberties, and territory estimate.
 
 The AI passes when there are no captures available, the board has enough stones (N×2 minimum), and all empty regions are cleanly territorial (only touching one color).
 
-**Known minor display bug**: the per-side captures display shows the OWN color's prisoners taken by the opponent, when convention is to show prisoners taken BY each player. Low-impact; deferred.
+During play the scoreboard shows the stones each side has captured. They don't affect the score.
 
 Function namespace: `go_*` (`go_tryPlace`, `go_scoreBoard`, `go_getCpuMove`).
 
@@ -200,8 +206,8 @@ The most mechanically rich game. WarGames-themed CRT-green aesthetic. Models the
 - **Flights** follow great circles lifted off the surface, with a ground shadow. Most cross the Arctic, as real ones would.
 - **Camera**: flies to your own country to pick a launcher, across to the enemy to pick a target, and to a view over the pole (both countries visible) for intercepts and strikes. USA / GLOBE / USSR buttons override it. Drag turns it, pinch or wheel zooms.
 - **Taps** pick the nearest eligible marker within 18px (mouse) or 28px (touch), so crowded cities stay usable.
-- **Strikes** play for about 4–6 seconds: trail and warhead, interceptors climbing to meet it, then a burst in the air or two shockwaves along the ground. The look comes from the WOPR animation on awrylabs.com. SKIP jumps to the result.
-- **`prefers-reduced-motion`** turns off spin, sway, camera flights and the strike sequence.
+- **Strikes** play for about 4–7 seconds: trail and warhead, interceptors climbing to meet it, then a burst in the air or two shockwaves along the ground. The look comes from the WOPR animation on awrylabs.com. SKIP jumps to the result.
+- **`prefers-reduced-motion`** turns off spin, sway, camera flights and the strike sequence, including the intro's looping one.
 - The canvas is not reachable by keyboard or screen reader, so **every action also exists as a button in the panel**. Keep it that way.
 
 ### 9.2 Triad units
@@ -210,15 +216,15 @@ Each side has THREE distinct platform types. Counts AND positions are **randomiz
 
 | Platform | Count/side | Position | Missiles each | Targetable? | Interceptable? | Per-round limit |
 |---|---|---|---|---|---|---|
-| Silo (ICBM) | 5–8 | random subset of real-world ICBM bases | 2 | YES (preemptive strike disables) | YES | up to 2 missiles |
+| Silo (ICBM) | 5–8 | random subset of real-world ICBM bases | 2 | YES (a hit silo can't fire, even that round) | YES | up to 2 missiles |
 | SSBN (sub) | 1–3 | random point in a named patrol zone | 2 | NO | YES | up to 2 missiles |
 | Bomber | 2–4 | random inland base, clear of other sites | 1 | NO | NO | 1 sortie |
 
 Sub zones: Pacific, Atlantic and Gulf for the USA; Barents Sea (Northern Fleet), Sea of Okhotsk (Pacific Fleet) and Black Sea for the USSR. Because positions vary, **distances vary per game**, and so do the distance-based odds below.
 
-Total launches per side per game varies from ~10 (minimal arsenal) to ~28 (full arsenal). After firing, a source is `launched: true` and out for the rest of the game.
+Each side starts with 14 to 26 missiles and sorties. After firing, a source is `launched: true` and out for the rest of the game.
 
-The randomization represents intelligence uncertainty — recon early to learn what arsenal you face this game.
+The randomization makes every game's arsenal and distances different. Both arsenals are visible from the start.
 
 ### 9.3 Color codes (8-bit palette)
 
@@ -265,11 +271,11 @@ When a side is CPU-controlled, it gets one of six personalities at game start (r
 
 | Personality | Base launch rate | Pass rate | Target priority | Intercept stacking |
 |---|---|---|---|---|
-| firstStrike | 0.95 | 0.05 | silos first, then population | low |
+| firstStrike | 0.95 | 0.05 | each missile: 50% an unfired silo, otherwise highest population × bias | low |
 | populationStrike | 0.65 | 0.10 | highest population × bias | medium |
 | decapitation | 0.70 | 0.15 | silos exclusively until exhausted | medium |
-| defenseHeavy | 0.30 | 0.30 | convenient | max stack |
-| deescalatory | 0.10 | 0.60 | low-population cities only | high stack |
+| defenseHeavy | 0.30 | 0.30 | highest population × bias | max stack |
+| deescalatory | 0.10 | 0.60 | lowest population × bias | high stack |
 | erratic | random | random | random | random |
 
 Difficulty multiplies the personality's base rates with noise:
@@ -277,21 +283,23 @@ Difficulty multiplies the personality's base rates with noise:
 - **Medium** — 0.85×–1.15× noise
 - **Hard / Impossible** — full base rate, no degradation
 
-Pass probability rises sharply when the opponent passes (×2.5–4 depending on personality), and when own cities have taken >50% casualties (×1.4 across all personalities). 20% noise is layered on every decision so CPU behavior never feels mechanical.
+Pass probability rises when the opponent passed last round (×2.5 to 4 by personality) and when more than half of its own cities are destroyed (×1.4), then gets ±20% noise. Losing more than half its cities also raises launch rate ×1.3, except for deescalatory.
 
 ### 9.8 Phase machine
 
 Each round runs through five phases:
 
 1. `us_launch` — USA picks targets (CPU or human)
-2. `ru_launch` — USSR picks targets (blind to USA's choices)
+2. `ru_launch` — USSR picks targets (blind to USA's choices: the log says only that USA's orders are sealed, then reports both sides together)
 3. `us_intercept` — USA assigns interceptors against incoming USSR missiles
 4. `ru_intercept` — USSR assigns interceptors against incoming USA missiles
-5. `resolve` — apply silo preemption, intercepts, strikes, casualties, mark fired sources, adjust DEFCON, check end conditions
+5. `resolve` — roll every shot, settle silo hits, play out strikes and casualties, adjust DEFCON, check end conditions (§9.11)
 
 `intro` is the pre-game mode screen. `gameover` is the terminal state.
 
 A `useEffect` watches `state.phase` and the per-side modes; if the active side is a CPU, after a short delay (1.3s in CPU vs CPU, 0.7s otherwise) it auto-picks launches/intercepts and advances the phase.
+
+The primary button ignores taps for 400ms after a phase change. It is the same button in every phase, so a double-tap would otherwise confirm the next one too.
 
 ### 9.9 Launch UI
 
@@ -305,7 +313,7 @@ A `useEffect` watches `state.phase` and the per-side modes; if the active side i
 
 Incoming missiles appear mid-flight as numbered badges, and as rows in the panel with target, origin and combined stop chance.
 
-- Tap a missile (or +) to add an interceptor. It comes from the target's own region when possible, which has the best odds. Tap one of your cities first to choose the source yourself.
+- Tap a missile (or +) to add an interceptor. It comes from the target's own region when possible, which has the best odds. Tap one of your cities first, on the globe or in the panel, to choose the source yourself.
 - Up to 3 interceptors per missile.
 - **Bombers can't be intercepted.** They are listed but can't be assigned.
 
@@ -313,36 +321,29 @@ Incoming missiles appear mid-flight as numbered badges, and as rows in the panel
 
 ```
 distNorm   = clamp(0..1, (great-circle km − 6500) / 7000)
-chance     = clamp(0.30..0.95, 0.40 + 0.50 × distNorm + 0.05 × sameRegion)
+chance     = 0.40 + 0.50 × distNorm + 0.05 × sameRegion
 ```
 
-Range is roughly **40% to 95%** (a 30% floor exists but isn't reached). Multiple interceptors stack — N independent rolls compound to `1 − (1 − p)^N` survival.
+In play this is roughly **40% to 80%**, because the longest shot on the map is about 11,400 km. Multiple interceptors stack: N independent rolls give a combined stop chance of `1 − (1 − p)^N`.
 
-**Intercept cap**: `max(0, sideMax − own_launches × 3)` per round, where `sideMax` is this side's total starting interceptors. Heavy offense buys lighter defense.
+**Intercept cap**: `max(0, sideMax − own_launches × 3)` per round, where `sideMax` is this side's total starting interceptors. Heavy offense buys lighter defense. The panel shows the smaller of this cap and what your living cities still hold (`wopr_usableInterceptors`).
 
-**Auto-assign**: `AUTO ×1` / `AUTO ×2` fill in a plan, biggest cities first, until the cap. CLEAR empties it.
+**Auto-assign**: `AUTO ×1` / `AUTO ×2` fill in a plan, biggest cities first, until the cap. Missiles aimed at cities already destroyed are skipped, by AUTO and by the CPU. CLEAR empties it.
 
 ### 9.11 Resolve step
 
 Order of operations in `wopr_resolveRound`:
 
-1. **Silo preemption**: any silo struck by an incoming missile is destroyed BEFORE its missiles count as launched. (If you hit Moscow's silo in time, those 2 ICBMs never fire.)
-2. **Intercepts**: each assigned interceptor rolls its `chance`. Successful blocks are tracked in a `Set<missileIdx>`.
-3. **Strikes resolve**:
-   - Missiles in `blocked` are skipped.
-   - Bomber sorties roll an independent **distance-based AAA reach check** (~30%–85%; closer targets reach more reliably, farther targets spend more time over hostile airspace and are more often shot down).
-   - Surviving strikes destroy the targeted city (with 50–90% population casualties) or silo.
-4. **Mark fired sources** — silos, subs, bombers all flagged `launched: true`.
-5. **DEFCON adjustment** — see §9.12.
-6. **Clear queues**, increment round.
-7. **End condition check** — see §9.13.
+1. **Every shot is rolled.** Each interceptor assigned to a missile rolls its `chance` until one stops it. Bombers roll once against air defense (`0.75 − 0.40 × distNorm`, about 48%–75% get through; farther targets mean more time over hostile airspace).
+2. **Silos** (`wopr_silosHit`). A silo is destroyed only by a shot that gets through, and **a silo that is hit fires nothing that round**. Its missiles never leave, so they hit nothing and cost the defender no interceptors. When silos on both sides target each other, a coin flip decides whose missiles land first.
+3. **Everything that got off the ground plays out.** Interceptors used are spent, launchers are flagged `launched: true`, and shots that get through destroy cities (50–90% population casualties).
+4. **DEFCON adjustment** — see §9.12.
+5. **Clear queues**, increment round.
+6. **End condition check** — see §9.13.
 
-`wopr_resolveRound` also records each launch and its outcome (`hit`, `intercepted`, `shotdown`) in `state.strikes`. The UI resolves the round first, animates from that record, then commits the new state.
+`wopr_resolveRound` also records each shot that flew and its outcome (`hit`, `intercepted`, `shotdown`) in `state.strikes`. The UI resolves the round first, animates from that record with shots at silos going first, then commits the new state.
 
-**Known rule quirks** (long-standing, behavior not yet changed):
-- A targeted silo is always destroyed, even when the missile aimed at it is intercepted.
-- A silo destroyed in step 1 still gets its own missiles away that round.
-- CPU sides can waste interceptors on bombers.
+**Known quirk**: CPU sides can waste interceptors on bombers.
 
 ### 9.12 DEFCON
 
@@ -365,18 +366,18 @@ In priority order. Each sets `state.outcome` (`title`, `quote`).
 
 ### 9.14 Help modal
 
-A "?" button at the top-right of every WOPR screen opens a Field Manual modal explaining UNITS, FLOW, INTERCEPTS, and END conditions in one phone-screen-tall card. Click outside or on the ✕ to dismiss.
+A "?" button in the top bar opens a Field Manual with THE GLOBE, UNITS, EACH ROUND, INTERCEPTS and ENDINGS. It is a native `<dialog>`, so focus stays inside it. Close it with the Close button, Escape, or a click outside.
 
-### 9.15 Balance numbers (CPU vs CPU on Hard, 6,000 games)
+### 9.15 Balance numbers (CPU vs CPU on Hard, 20,000 games)
 
 | Ending | Share |
 |---|---|
-| Peace (DEFCON 5) | 48% |
-| One side wins | 31% (USA 15%, USSR 15%) |
-| Mutual annihilation | 7% |
-| Stalemate | 15% |
+| Peace (DEFCON 5) | 49% |
+| One side wins | 22% (USA 11%, USSR 11%) |
+| Mutual annihilation | 4% |
+| Stalemate | 25% |
 
-Average game: 5.3 rounds, 22M casualties across both sides, 4.8 of 10 US cities surviving. Moving from the old flat map to real distances shifted every ending by less than 2 points.
+Average game: 5.6 rounds, 18M casualties across both sides, 5.7 of 10 US cities surviving. Before hit silos lost their missiles, 31% of games had a winner and 15% were stalemates: silencing silos means fewer warheads arrive.
 
 ### 9.16 WOPR namespace
 
@@ -397,7 +398,6 @@ Pushes to `main` trigger `.github/workflows/deploy.yml`, which builds and publis
 
 - **Typewriter effect on end-state quotes** — quotes appear all at once; would feel more WarGames-y per character.
 - **Web Worker for DaB AI** — Hard/Impossible block the main thread during their thinking budget. Acceptable for now.
-- **Go captures display** — shows the wrong side's prisoners; minor display polish needed.
 - **GTW replay** — per-city `bias` is randomized but not seeded for replay determinism.
 - **Sound effects / music** — not in scope.
 - **Persistence** — no localStorage; each visit is fresh.
