@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { Globe, UNIT_SHAPES, scheduleStrikes, greatCircleKm, isOnHomeSoil } from "./globe.jsx";
+import { GameIcon, ModeIcon, LevelIcon, ReplayIcon, TrefoilIcon, UnitIcon, Thinking, Cursor, PULSE } from "./icons.jsx";
 
 // ─── Shared constants ──────────────────────────────────────────────────────────
 const DIFFICULTIES = ["easy", "medium", "hard", "impossible"];
@@ -49,7 +50,7 @@ const safePad = px => ["top", "right", "bottom", "left"]
   .map(side => `max(${px}px, env(safe-area-inset-${side}))`).join(" ");
 
 // ─── Shared UI helpers ─────────────────────────────────────────────────────────
-function SegBar({ label, options, labels, value, onChange, theme, colorFor, hidden = false }) {
+function SegBar({ label, options, labels, value, onChange, theme, colorFor, iconFor, hidden = false }) {
   return (
     <div role="group" aria-label={label} style={{
       display: "flex", gap: 5, width: "100%", alignItems: "center",
@@ -60,12 +61,14 @@ function SegBar({ label, options, labels, value, onChange, theme, colorFor, hidd
         return (
           <button key={o} onClick={() => { if (!active) onChange(o); }} aria-pressed={active} style={{
             flex: "1 1 auto", minHeight: 34, padding: "0 4px",
+            // Icons sit beside the label, or above it where the bar is narrow.
+            display: "flex", flexWrap: "wrap", alignItems: "center", alignContent: "center", justifyContent: "center", gap: "0 6px",
             background: active ? color : "transparent",
             border: `2px solid ${active ? color : theme.line}`,
             color: active ? theme.bg : theme.fg,
             fontSize: 10, letterSpacing: "0.05em", textTransform: "uppercase", whiteSpace: "nowrap",
             cursor: "pointer", borderRadius: 3, fontFamily: MONO, fontWeight: "bold",
-          }}>{labels[o]}</button>
+          }}>{iconFor?.(o, active)}{labels[o]}</button>
         );
       })}
     </div>
@@ -75,9 +78,10 @@ function SegBar({ label, options, labels, value, onChange, theme, colorFor, hidd
 // The mode and difficulty bars every game starts with.
 function SetupBars({ theme, mode, onMode, difficulty, onDifficulty, difficulties = DIFFICULTIES }) {
   return <>
-    <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={onMode} theme={theme} />
+    <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={onMode} theme={theme}
+      iconFor={(m, active) => <ModeIcon mode={m} active={active} />} />
     <SegBar label="Difficulty" options={difficulties} labels={DIFF_LABELS} value={difficulty} onChange={onDifficulty}
-      theme={theme} colorFor={d => DIFF_COLORS[d]} hidden={mode === "vs-human"} />
+      theme={theme} colorFor={d => DIFF_COLORS[d]} iconFor={(d, active) => <LevelIcon level={DIFFICULTIES.indexOf(d) + 1} active={active} />} hidden={mode === "vs-human"} />
   </>;
 }
 
@@ -85,7 +89,7 @@ function ActionButton({ onClick, disabled, theme, color, solid = false, children
   const c = color || theme.on;
   return (
     <button onClick={onClick} disabled={disabled} style={{
-      minHeight: 42, padding: "0 20px",
+      minHeight: 42, padding: "0 20px", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 9,
       background: solid ? c : "transparent", border: `2px solid ${disabled ? theme.line : c}`,
       color: disabled ? theme.line : solid ? theme.bg : "#fff",
       fontSize: 12, letterSpacing: "0.18em", textTransform: "uppercase",
@@ -94,6 +98,10 @@ function ActionButton({ onClick, disabled, theme, color, solid = false, children
     }}>{children}</button>
   );
 }
+
+const NewGameButton = ({ theme, onClick, over }) => (
+  <ActionButton theme={theme} onClick={onClick}><ReplayIcon active={over} />New Game</ActionButton>
+);
 
 // "by awryLabs" credit sits in the same top-center position on every screen.
 // Brand style: italic "awry" + bold "Labs", matching www.awrylabs.com.
@@ -135,7 +143,7 @@ function Scoreboard({ items, theme }) {
 // Frame shared by the four board games. Portrait stacks: bar, setup, status, board, actions.
 // Wide puts the board on the left at full height and everything else in a side panel.
 // The board gets whatever space is left; its SVG scales to fit, so there are no fixed sizes.
-function GameShell({ theme, title, subtitle, onBack, setup, status, statusColor, detail, scores, board, actions, note }) {
+function GameShell({ theme, id, over, title, subtitle, onBack, setup, status, statusColor, detail, scores, board, actions, note }) {
   const { wide, tight } = useLayout();
   const gap = tight ? 7 : 12;
   const boardMin = "min(280px, 84vw)";
@@ -152,7 +160,10 @@ function GameShell({ theme, title, subtitle, onBack, setup, status, statusColor,
         : { display: "contents" }}>
         <div style={{ order: 1, width: "100%" }}><TopBar onBack={onBack} theme={theme} /></div>
         <div style={{ order: 2, textAlign: "center" }}>
-          <div style={{ fontSize: 13, letterSpacing: "0.35em", textIndent: "0.35em", color: theme.dim, textTransform: "uppercase", fontWeight: "bold" }}>{title}</div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 12, fontSize: 13, letterSpacing: "0.35em", color: theme.dim, textTransform: "uppercase", fontWeight: "bold" }}>
+            {/* Plays once per game, then rests so it doesn't compete with the board. Loops between games. */}
+            <span style={{ margin: tight ? "-5px 0" : 0 }}><GameIcon key={over} id={id} size={tight ? 24 : 34} plays={over ? undefined : 1} /></span>{title}
+          </div>
           {subtitle && !tight && <div style={{ fontSize: 10, color: theme.dim, letterSpacing: "0.15em", marginTop: 3 }}>{subtitle}</div>}
         </div>
         <div style={{ order: 3, width: "100%", maxWidth: 440, display: "flex", flexDirection: "column", gap: 6 }}>{setup}</div>
@@ -360,7 +371,7 @@ function TicTacToe({ onBack }) {
   const canPlay = !isCpuTurn && !result && mode !== "cpu-cpu";
 
   return (
-    <GameShell theme={theme} title="Tic-Tac-Toe" onBack={onBack}
+    <GameShell theme={theme} id="ttt" over={!!result} title="Tic-Tac-Toe" onBack={onBack}
       setup={<SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
         onDifficulty={d => { setDifficulty(d); resetGame(); }} />}
       status={statusText} statusColor={statusColor}
@@ -370,7 +381,7 @@ function TicTacToe({ onBack }) {
         { label: "DRAW", value: scores.draw, color: theme.dim },
         { label: oLabel, value: scores.O, color: "#f87171" },
       ]}
-      actions={<ActionButton theme={theme} onClick={handleNewGame}>New Game</ActionButton>}
+      actions={<NewGameButton theme={theme} onClick={handleNewGame} over={!!result} />}
       note={<>X = {xLabel} &nbsp;·&nbsp; O = {oLabel}</>}
       board={
         <BoardSvg w={span} h={span}>
@@ -642,7 +653,7 @@ function Connect4({ onBack }) {
   );
 
   return (
-    <GameShell theme={theme} title="Connect Four" onBack={onBack}
+    <GameShell theme={theme} id="c4" over={!!result} title="Connect Four" onBack={onBack}
       setup={<SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
         onDifficulty={d => { setDifficulty(d); resetGame(); }} />}
       status={statusText} statusColor={statusColor}
@@ -652,7 +663,7 @@ function Connect4({ onBack }) {
         { label: "DRAW", value: scores.draw, color: theme.dim },
         { label: yLabel, value: scores.Y, color: C4_COLORS.Y.fill },
       ]}
-      actions={<ActionButton theme={theme} onClick={handleNewGame}>New Game</ActionButton>}
+      actions={<NewGameButton theme={theme} onClick={handleNewGame} over={!!result} />}
       note={<>{rLabel} = RED &nbsp;·&nbsp; {yLabel} = YELLOW</>}
       board={
         <BoardSvg w={boardW} h={top + boardH} onMouseLeave={() => setHoverCol(null)}>
@@ -929,16 +940,16 @@ function DotsAndBoxes({ onBack }) {
   }
 
   return (
-    <GameShell theme={theme} title="Dots & Boxes" subtitle="Édouard Lucas · 1889" onBack={onBack}
+    <GameShell theme={theme} id="dab" over={gameState.done} title="Dots & Boxes" subtitle="Édouard Lucas · 1889" onBack={onBack}
       setup={<>
         <SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
           onDifficulty={d => { setDifficulty(d); newGame(); }} />
         <SegBar label="Grid size" options={DAB_SIZES} labels={{ 4: "4×4", 6: "6×6", 8: "8×8" }} value={N} onChange={changeN} theme={theme} />
       </>}
-      status={isCpuTurn ? "Thinking…" : statusText} statusColor={isCpuTurn ? theme.dim : statusColor}
+      status={isCpuTurn ? <Thinking /> : statusText} statusColor={isCpuTurn ? theme.dim : statusColor}
       scores={[["P1", p1Label, DAB_P1], ["P2", p2Label, DAB_P2]].map(([key, label, color]) => (
         { label, value: gameState.scores[key], color, sub: `${matchScores[key]} won` }))}
-      actions={<ActionButton theme={theme} onClick={() => newGame()}>New Game</ActionButton>}
+      actions={<NewGameButton theme={theme} onClick={() => newGame()} over={gameState.done} />}
       note={<>{p1Label} = RED &nbsp;·&nbsp; {p2Label} = BLUE</>}
       board={
         <BoardSvg w={span} h={span} onMouseLeave={() => setHover(null)}>
@@ -1335,13 +1346,13 @@ function GoGame({ onBack }) {
   const tallyNote = key => `${gs.done ? "pts" : "cap"} · ${matchScores[key]} won`;
 
   return (
-    <GameShell theme={theme} title="Go" subtitle="圍棋 · 2500 years old" onBack={onBack}
+    <GameShell theme={theme} id="go" over={gs.done} title="Go" subtitle="圍棋 · 2500 years old" onBack={onBack}
       setup={<>
         <SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty} difficulties={GO_DIFFICULTIES}
           onDifficulty={d => { setDifficulty(d); newGame(); }} />
         <SegBar label="Board size" options={GO_SIZES} labels={{ 5: "5×5", 7: "7×7", 9: "9×9" }} value={N} onChange={changeN} theme={theme} />
       </>}
-      status={<span style={{ fontSize: 15 }}>{isCpuTurn ? "Thinking…" : statusText}</span>} statusColor={isCpuTurn ? theme.dim : statusColor}
+      status={<span style={{ fontSize: 15 }}>{isCpuTurn ? <Thinking /> : statusText}</span>} statusColor={isCpuTurn ? theme.dim : statusColor}
       scores={[
         { label: bLabel, value: tally("B"), color: theme.fg, swatch: stone(GO_B_COLOR), sub: tallyNote("B") },
         { label: wLabel, value: tally("W"), color: theme.fg, swatch: stone(GO_W_COLOR), sub: tallyNote("W") },
@@ -1349,7 +1360,7 @@ function GoGame({ onBack }) {
       ]}
       actions={<>
         {!gs.done && mode !== "cpu-cpu" && <ActionButton theme={theme} onClick={handlePass} disabled={isCpuTurn}>Pass</ActionButton>}
-        <ActionButton theme={theme} onClick={() => newGame()}>New Game</ActionButton>
+        <NewGameButton theme={theme} onClick={() => newGame()} over={gs.done} />
       </>}
       note={<>{bLabel} = BLACK · {wLabel} = WHITE · two passes ends game</>}
       board={
@@ -1947,7 +1958,7 @@ function WOPR_DefconBar({ level }) {
     <div role="img" aria-label={`DEFCON ${level}`} style={{ display: "flex", gap: 3, alignItems: "center" }}>
       <span style={{ fontSize: 10, color: WOPR_C.mid, letterSpacing: "0.12em", marginRight: 3 }}>DEFCON</span>
       {[1,2,3,4,5].map(n => (
-        <div key={n} style={{ width: 10, height: 10, background: n <= 6 - level ? tone : WOPR_C.dimmer }} />
+        <div key={n} className={level <= 2 && n === 6 - level ? PULSE : undefined} style={{ width: 10, height: 10, background: n <= 6 - level ? tone : WOPR_C.dimmer }} />
       ))}
       <span style={{ fontSize: 14, fontWeight: "bold", color: tone, marginLeft: 3 }}>{level}</span>
     </div>
@@ -1980,8 +1991,8 @@ function WOPR_HelpModal({ onClose }) {
     </div>
   );
   const unit = (kind, label, desc, color) => (
-    <div style={{ display: "flex", gap: 8, marginBottom: 5 }}>
-      <span style={{ paddingTop: 2 }}><WOPR_Glyph kind={kind} color={color} /></span>
+    <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6 }}>
+      <UnitIcon kind={kind} color={color || WOPR_KIND_COLOR[kind]} />
       <span><strong style={{ color: WOPR_C.hot }}>{label}</strong> {desc}</span>
     </div>
   );
@@ -2311,7 +2322,7 @@ function WOPR({ onBack }) {
       <div style={{ display: "flex", flexDirection: "column", gap: 8, maxWidth: 440, margin: "0 auto", textAlign: "center" }}>
         <div style={{ fontSize: "clamp(16px, 5vw, 20px)", color: WOPR_C.hot, letterSpacing: "0.08em", fontWeight: "bold",
           textShadow: `0 0 10px ${WOPR_C.hot}`, marginTop: 4 }}>GLOBAL THERMONUCLEAR WAR</div>
-        <div style={{ fontSize: 11, color: WOPR_C.mid, letterSpacing: "0.2em", marginBottom: short ? 0 : 8 }}>SHALL WE PLAY A GAME?</div>
+        <div style={{ fontSize: 11, color: WOPR_C.mid, letterSpacing: "0.2em", marginBottom: short ? 0 : 8 }}>SHALL WE PLAY A GAME?<Cursor /></div>
         <SetupBars theme={theme} mode={uiMode} onMode={setUiMode} difficulty={uiDifficulty} onDifficulty={setUiDifficulty} />
         <SegBar label="Your side" options={["us", "ru"]} labels={{ us: "Play USA", ru: "Play USSR" }} value={humanSide}
           onChange={setHumanSide} theme={theme} colorFor={s => WOPR_SIDES[s].color} hidden={uiMode !== "vs-cpu"} />
@@ -2421,8 +2432,8 @@ function WOPR({ onBack }) {
     );
   }
 
-  const primary = phase === "intro" ? ["▶ Initiate Simulation", startGame]
-    : phase === "gameover" ? ["▶ New Simulation", () => setState(wopr_initState())]
+  const primary = phase === "intro" ? [<><TrefoilIcon />Initiate Simulation</>, startGame]
+    : phase === "gameover" ? [<><ReplayIcon active />New Simulation</>, () => setState(wopr_initState())]
     : launching ? [ownLaunches.length ? `✓ Launch ${ownLaunches.length}` : "Hold Fire", confirmPhase]
     : intercepting ? ["✓ Confirm Intercepts", confirmPhase]
     : battle?.script ? ["Skip ▸▸", () => setState(battle.next)] : null;
@@ -2483,7 +2494,7 @@ function WOPR({ onBack }) {
             )}
             {launching && renderLaunch()}
             {intercepting && renderIntercept()}
-            {aSide && !human && heading(`${WOPR_SIDES[aSide].label} COMMAND IS DECIDING…`)}
+            {aSide && !human && heading(<Thinking>{WOPR_SIDES[aSide].label} COMMAND IS DECIDING</Thinking>)}
             {renderForces()}
             <div ref={logRef} style={{ marginTop: 10, height: 120, overflowY: "auto", borderTop: `1px solid ${WOPR_C.border}`, paddingTop: 6 }}>
               {state.log.map((line, i) => (
@@ -2509,37 +2520,30 @@ const GAMES = [
     id: "ttt",
     label: "Tic-Tac-Toe",
     desc: "Classic 3×3 — first to three wins",
-    icon: "✕ ○",
     accent: "#4ade80",
   },
   {
     id: "c4",
     label: "Connect Four",
     desc: "Drop pieces, connect four to win",
-    icon: "⬤\n⬤",
-    iconLineHeight: 1.4,
     accent: "#ef4444",
   },
   {
     id: "dab",
     label: "Dots & Boxes",
     desc: "Draw edges, claim boxes — Édouard Lucas, 1889",
-    icon: "· ·\n· ·",
     accent: "#c8b89a",
   },
   {
     id: "go",
     label: "Go",
     desc: "Ancient territory game — 5×5 / 7×7 / 9×9",
-    icon: "囲棋",
     accent: "#8a7a40",
   },
   {
     id: "wopr",
     label: "Global Thermonuclear War",
     desc: "WOPR simulation — human or CPU each side",
-    icon: "☢",
-    iconSize: 44,
     accent: "#00ff41",
   },
 ];
@@ -2560,7 +2564,7 @@ function Menu({ onSelect }) {
         <div style={{ fontSize: short ? 22 : 30, fontWeight: "bold", letterSpacing: "0.15em", textIndent: "0.15em", margin: short ? "4px 0 0" : "8px 0 4px", color: "#00ff41", textShadow: "0 0 8px rgba(0,255,65,0.4)" }}>
           WOPR
         </div>
-        <div style={{ fontSize: 12, color: THEMES.menu.dim, letterSpacing: "0.18em" }}>SHALL WE PLAY A GAME?</div>
+        <div style={{ fontSize: 12, color: THEMES.menu.dim, letterSpacing: "0.18em" }}>SHALL WE PLAY A GAME?<Cursor /></div>
       </div>
 
       {/* One column on phones, two when there's room. The war game spans the full row. */}
@@ -2572,9 +2576,7 @@ function Menu({ onSelect }) {
             padding: short ? "8px 16px" : "clamp(12px, 2.2vh, 20px) 18px", cursor: "pointer", textAlign: "left",
             fontFamily: MONO, color: "#fff", display: "flex", alignItems: "center", gap: 16,
           }}>
-            <div aria-hidden="true" style={{ fontSize: game.iconSize || 22, letterSpacing: "0.1em", color: game.accent, minWidth: 52, textAlign: "center", whiteSpace: "pre", lineHeight: game.iconLineHeight || 1.15 }}>
-              {game.icon}
-            </div>
+            <GameIcon id={game.id} size={short ? 34 : tight ? 46 : 64} />
             <div style={{ flex: 1 }}>
               <div style={{ fontSize: 14, fontWeight: "bold", letterSpacing: "0.06em", marginBottom: 4 }}>{game.label}</div>
               <div style={{ fontSize: 11, color: "#ddd", letterSpacing: "0.04em" }}>{game.desc}</div>

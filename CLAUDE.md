@@ -32,6 +32,7 @@ update it in the same change.
   desktop. Boards scale to the space they get; don't add fixed pixel sizes.
 - **War game**: rules live in `src/games.jsx`, drawing in `src/globe.jsx`. Anything you can do on the globe must also be
   a button in the panel. `src/geo.js` is generated data; don't hand-edit it.
+- **Icons**: animated SVGs live in `src/icons.jsx`. They must look finished when still (reduced motion) and stop moving during play.
 - No tracking / analytics (Awry brand rule).
 - Commits: branch from `main`.
 

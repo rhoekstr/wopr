@@ -20,8 +20,9 @@ wopr/
 ├── src/
 │   ├── games.jsx                   # all game logic + UI, shared shell, menu
 │   ├── globe.jsx                   # canvas globe renderer for the war game (no game rules)
+│   ├── icons.jsx                   # animated SVG icons (game cards, setup bars, buttons, field manual)
 │   ├── geo.js                      # generated coastline data (Natural Earth, public domain)
-│   └── main.jsx                    # React entry; mounts <GameRoom />
+│   └── main.jsx                    # React entry; mounts <IconStyles /> and <GameRoom />
 ├── index.html
 ├── package.json                    # React 18, Vite 5, no other deps
 ├── package-lock.json               # tracked for reproducible installs
@@ -32,7 +33,7 @@ wopr/
 └── .gitignore                      # ignores node_modules/, dist/, .claude/, .vscode/, .idea/, .DS_Store
 ```
 
-Games stay in one module (`src/games.jsx`) on purpose: easy to grep, no cross-file plumbing. The globe is the exception. Its renderer knows nothing about the rules, and its coastline data is generated, so each has its own file.
+Games stay in one module (`src/games.jsx`) on purpose: easy to grep, no cross-file plumbing. The globe is the exception. Its renderer knows nothing about the rules, and its coastline data is generated, so each has its own file. The icons are pure artwork with no game state, so they do too.
 
 Editor-local config (`.claude/`, `.vscode/`, `.idea/`) is gitignored — keep your dev tooling preferences local.
 
@@ -42,7 +43,7 @@ Editor-local config (`.claude/`, `.vscode/`, `.idea/`) is gitignored — keep yo
 |---|---|
 | Framework | React 18 with hooks (`useState`, `useEffect`, `useLayoutEffect`, `useRef`, `useMemo`) |
 | Build | Vite 5 + `@vitejs/plugin-react` |
-| Styling | **Inline styles only** — no Tailwind, no CSS files, no CSS modules. `index.html` holds a few global rules inline styles can't express (hover, focus ring, touch behavior) |
+| Styling | **Inline styles only** — no Tailwind, no CSS files, no CSS modules. The one exception is icon motion: `src/icons.jsx` generates its own keyframes (§4.7). `index.html` holds a few global rules inline styles can't express (hover, focus ring, touch behavior) |
 | Rendering | SVG for the four board games, 2D canvas for the war game globe, HTML for menus and chrome |
 | Dependencies | `react`, `react-dom` only — no game/animation libraries |
 | TypeScript | Not used; plain JSX |
@@ -105,6 +106,7 @@ Within WOPR, three extra 8-bit accent colors distinguish unit types (see §9.3).
 - **`TopBar`** — "← Menu", the awryLabs credit, and an optional help button.
 - **`SegBar`** — segmented toggle for mode, difficulty, board size and side. Tapping the option already selected does nothing, so it can't wipe a game.
 - **`SetupBars`** — the mode and difficulty `SegBar`s every game starts with.
+- **`NewGameButton`** — an `ActionButton` whose icon turns once the game is `over`.
 - **`ActionButton`**, **`Scoreboard`**, **`BoardSvg`**, **`GameShell`**, **`tapTarget`**.
 - **`MODES`, `MODE_LABELS`, `PLAYER_LABELS`, `DIFFICULTIES`, `DIFF_LABELS`, `DIFF_COLORS`** — shared constants.
 
@@ -115,6 +117,18 @@ A `SegBar` that doesn't apply (difficulty in vs-Human mode, for example) is pass
 ### 4.6 Win/turn message grammar
 
 In vs CPU the human is **PLAYER** (not "YOU") and the opponent CPU, so messages read naturally: "PLAYER wins!". vs Human uses P1/P2; CPU vs CPU uses CPU 1/CPU 2. All of them come from `PLAYER_LABELS`.
+
+### 4.7 Animated icons (`src/icons.jsx`)
+
+Same approach as the project cards on awrylabs.com: small SVGs that act out a scene with CSS keyframes. No libraries, no timers, no re-renders.
+
+- **`GameIcon`** plays a real game in each game's own colors: a tic-tac-toe fork, a Connect Four diagonal, a chain of boxes, a captured Go stone, a missile exchange over the pole. Keep the moves legal if you change one.
+- **The drawn picture is the finished one.** `scene()` fades it out, replays it and ends where it began, so loops have no seam and an icon that stops always stops complete.
+- **Reduced motion:** every keyframe sits inside one `prefers-reduced-motion: no-preference` block. Without it, the icons are simply still.
+- **Motion yields to play.** Menu icons loop. Beside a board, the icon plays once and rests, then loops between games. The selected option in a `SegBar` moves for a few seconds, then stops.
+- **Control icons** (`ModeIcon`, `LevelIcon`, `ReplayIcon`, `TrefoilIcon`, `Thinking`, `Cursor`) use the button's text color. All icons are `aria-hidden`; the label beside them does the talking.
+- **`UnitIcon`** animates the field manual's units, using the globe's `UNIT_SHAPES`.
+- The `MINI_*` outlines in the war icon were projected from `geo.js`. Don't hand-edit them.
 
 ## 5. Tic-Tac-Toe
 
@@ -370,7 +384,7 @@ In priority order. Each sets `state.outcome` (`title`, `quote`).
 
 ### 9.14 Help modal
 
-A "?" button in the top bar opens a Field Manual with THE GLOBE, UNITS, EACH ROUND, INTERCEPTS and ENDINGS. It is a native `<dialog>`, so focus stays inside it. Close it with the Close button, Escape, or a click outside.
+A "?" button in the top bar opens a Field Manual, with animated unit icons, covering THE GLOBE, UNITS, EACH ROUND, INTERCEPTS and ENDINGS. It is a native `<dialog>`, so focus stays inside it. Close it with the Close button, Escape, or a click outside.
 
 ### 9.15 Balance numbers (CPU vs CPU on Hard, 20,000 games)
 
