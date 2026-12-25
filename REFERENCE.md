@@ -4,7 +4,7 @@ A mobile-first React app hosting five turn-based strategy games on a single menu
 
 - **Live**: https://wopr.awrylabs.com
 - **Repo**: https://github.com/rhoekstr/wopr
-- **Stack**: React 18 + Vite 5, single-file (~2700 LOC), zero non-React dependencies
+- **Stack**: React 18 + Vite 5, zero non-React dependencies
 
 This document describes the project as built. It supersedes the original PRD.
 
@@ -18,7 +18,9 @@ wopr/
 ├── public/
 │   └── CNAME                       # contains "wopr.awrylabs.com"
 ├── src/
-│   ├── games.jsx                   # ALL game logic + UI in one file
+│   ├── games.jsx                   # all game logic + UI, shared shell, menu
+│   ├── globe.jsx                   # canvas globe renderer for the war game (no game rules)
+│   ├── geo.js                      # generated coastline data (Natural Earth, public domain)
 │   └── main.jsx                    # React entry; mounts <GameRoom />
 ├── index.html
 ├── package.json                    # React 18, Vite 5, no other deps
@@ -29,7 +31,7 @@ wopr/
 └── .gitignore                      # ignores node_modules/, dist/, .claude/, .vscode/, .idea/, .DS_Store
 ```
 
-Single-file architecture for `src/games.jsx` was a deliberate choice — keeps the entire codebase in one ~2700-line module so it's easy to grep, easy to deploy, and avoids cross-file plumbing for what is fundamentally a small static SPA.
+Games stay in one module (`src/games.jsx`) on purpose: easy to grep, no cross-file plumbing. The globe is the exception. Its renderer knows nothing about the rules, and its coastline data is generated, so each has its own file.
 
 Editor-local config (`.claude/`, `.vscode/`, `.idea/`) is gitignored — keep your dev tooling preferences local.
 
@@ -37,10 +39,10 @@ Editor-local config (`.claude/`, `.vscode/`, `.idea/`) is gitignored — keep yo
 
 | Field | Value |
 |---|---|
-| Framework | React 18 with hooks (`useState`, `useEffect`, `useRef`) |
+| Framework | React 18 with hooks (`useState`, `useEffect`, `useRef`, `useMemo`) |
 | Build | Vite 5 + `@vitejs/plugin-react` |
-| Styling | **Inline styles only** — no Tailwind, no CSS files, no CSS modules |
-| Rendering | SVG for game boards; HTML for menus and chrome |
+| Styling | **Inline styles only** — no Tailwind, no CSS files, no CSS modules. `index.html` holds a few global rules inline styles can't express (hover, focus ring, touch behavior) |
+| Rendering | SVG for the four board games, 2D canvas for the war game globe, HTML for menus and chrome |
 | Dependencies | `react`, `react-dom` only — no game/animation libraries |
 | TypeScript | Not used; plain JSX |
 | Hosting | GitHub Pages via Actions, deploy from `dist/` |
@@ -62,14 +64,16 @@ GameRoom (default export, root router)
 
 ## 4. Shared design language
 
-### 4.1 Mobile-first layout
+### 4.1 Responsive layout
 
-Every game's root div uses:
-```js
-{ minHeight: "100vh", maxWidth: 420, margin: "0 auto", padding: ..., position: "relative" }
-```
+Every screen works from a 320px phone to a desktop monitor, in either orientation, and re-flows live on rotation without losing the game.
 
-This caps the column at 420px on desktop, centering it within the body's `#0a0a0a` background. The result: the page looks like a phone column on desktop, full-width on mobile.
+- **`useLayout()`** returns `{ w, h, wide, short, tight }`. `wide` (at least 560px across and at least as wide as tall) is the only structural switch: side-by-side when true, stacked when false. `short` and `tight` only trim spacing and optional text.
+- **`GameShell`** frames the four board games. Stacked: top bar, setup, status, scores, board, actions. Wide: the board fills the left at full height and everything else sits in a side panel that scrolls if it must.
+- **Boards have no fixed pixel size.** `BoardSvg` fills whatever space the shell has left and scales through its `viewBox`. Constants like `C4_CELL` are viewBox units, not screen pixels.
+- The war game has its own frame (globe plus panel) built on the same `wide` switch. Its primary button is pinned, so it never scrolls out of reach.
+- Heights use `100dvh`, and `safePad()` keeps content clear of notches and home indicators.
+- Controls are at least 34px tall.
 
 ### 4.2 Typography
 
@@ -94,18 +98,15 @@ Within WOPR, four extra 8-bit accent colors distinguish unit types (see §9.3).
 
 ### 4.4 Shared UI primitives (defined once, used across games)
 
-- **`<BackButton onBack />`** — fixed top-left "← MENU". High-contrast (white/gray on translucent black with bright border), accessible from any game screen.
-- **`<ModeBar mode onChange />`** — three-button toggle: vs CPU / vs Human / CPU vs CPU.
-- **`<DiffBar difficulty onChange />`** — four-button toggle: Easy / Medium / Hard / Impossible.
+- **`THEMES`** — per-game chrome colors. `dim` is the quietest text color allowed.
+- **`TopBar`** — "← Menu", the awryLabs credit, and an optional help button.
+- **`SegBar`** — segmented toggle for mode, difficulty, board size and side.
+- **`ActionButton`**, **`Scoreboard`**, **`BoardSvg`**, **`GameShell`**.
 - **`MODES`, `MODE_LABELS`, `DIFFICULTIES`, `DIFF_LABELS`, `DIFF_COLORS`** — shared constants.
-
-All four toggles use the same visual pattern: filled when active (game-accent color), transparent with bright border when inactive. Inactive states are deliberately readable (`#aaa`/`#bbb`), not dim.
 
 ### 4.5 Stable config layout
 
-Where a game's mode/difficulty selectors can hide (e.g. DiffBar hides in vs-Human mode), a placeholder div with the same height is rendered in its place. This prevents the play surface from shifting when the user toggles modes.
-
-A 16px spacer between the last config row and the first play-surface element creates a clean breathing line between configuration and game state.
+A `SegBar` that doesn't apply (difficulty in vs-Human mode, for example) is passed `hidden`, which keeps its height. The board never jumps when modes change.
 
 ### 4.6 Win/turn message grammar
 
@@ -190,11 +191,18 @@ Function namespace: `go_*` (`go_tryPlace`, `go_scoreBoard`, `go_getCpuMove`).
 
 The most mechanically rich game. WarGames-themed CRT-green aesthetic. Models the nuclear triad with strategic AI personalities, a phase machine, and a peaceful end condition.
 
-### 9.1 Map
+### 9.1 The globe
 
-- 360 × 420 SVG, viewBox in pixel space
-- Country outlines from [mapsicon](https://github.com/djaiss/mapsicon) (CC BY 4.0): real Russia and USA SVG paths, transformed via SVG `<g transform="matrix(...)">` to fit upper and lower halves of the canvas
-- Cities and unit positions are placed via lat/lon → pixel mapping with hand-tuned tweaks where the rendered outline differs from the linear projection
+`src/globe.jsx` draws a rotating perspective globe on a 2D canvas with no libraries. It takes sites, arcs and strikes as `{ lat, lon }` data and reports taps back. All rules stay in `games.jsx`.
+
+- **Geometry**: `src/geo.js`, from Natural Earth 1:110m (public domain), dissolved into the USA, the 1983 USSR (all fifteen republics) and everything else.
+- **Projection**: camera at `CAM_D` = 3.4 earth radii, so the limb is at z = 1/`CAM_D`. Outlines that cross the horizon are pulled onto the limb before filling.
+- **Flights** follow great circles lifted off the surface, with a ground shadow. Most cross the Arctic, as real ones would.
+- **Camera**: flies to your own country to pick a launcher, across to the enemy to pick a target, and to a view over the pole (both countries visible) for intercepts and strikes. USA / GLOBE / USSR buttons override it. Drag turns it, pinch or wheel zooms.
+- **Taps** pick the nearest eligible marker within 18px (mouse) or 28px (touch), so crowded cities stay usable.
+- **Strikes** play for about 4–6 seconds: trail and warhead, interceptors climbing to meet it, then a burst in the air or two shockwaves along the ground. The look comes from the WOPR animation on awrylabs.com. SKIP jumps to the result.
+- **`prefers-reduced-motion`** turns off spin, sway, camera flights and the strike sequence.
+- The canvas is not reachable by keyboard or screen reader, so **every action also exists as a button in the panel**. Keep it that way.
 
 ### 9.2 Triad units
 
@@ -203,10 +211,10 @@ Each side has THREE distinct platform types. Counts AND positions are **randomiz
 | Platform | Count/side | Position | Missiles each | Targetable? | Interceptable? | Per-round limit |
 |---|---|---|---|---|---|---|
 | Silo (ICBM) | 5–8 | random subset of real-world ICBM bases | 2 | YES (preemptive strike disables) | YES | up to 2 missiles |
-| SSBN (sub) | 1–3 | random in international waters | 2 | NO | YES | up to 2 missiles |
-| Bomber | 2–4 | random within country interior | 1 | NO | NO | 1 sortie |
+| SSBN (sub) | 1–3 | random point in a named patrol zone | 2 | NO | YES | up to 2 missiles |
+| Bomber | 2–4 | random inland base, clear of other sites | 1 | NO | NO | 1 sortie |
 
-Random placement of subs (in the water bands above USSR / below USA) and bombers (within the country's interior) means **distance distributions vary per game**, which interacts with the distance-based intercept and AAA formulas — the same intercept assignment can be 40% one game and 80% the next depending on where the missile launched from.
+Sub zones: Pacific, Atlantic and Gulf for the USA; Barents Sea (Northern Fleet), Sea of Okhotsk (Pacific Fleet) and Black Sea for the USSR. Because positions vary, **distances vary per game**, and so do the distance-based odds below.
 
 Total launches per side per game varies from ~10 (minimal arsenal) to ~28 (full arsenal). After firing, a source is `launched: true` and out for the rest of the game.
 
@@ -243,7 +251,7 @@ USA cities/silos are tagged `west | central | south | east`. USSR `west | centra
 
 ### 9.6 Mode + side selection
 
-The intro screen uses the standard ModeBar / DiffBar UI plus a side toggle:
+The intro screen uses the shared `SegBar` toggles plus one for your side:
 
 - **vs CPU** — human plays USA or USSR (toggle); CPU plays the other.
 - **vs Human** — both sides human (pass-and-play).
@@ -287,33 +295,32 @@ A `useEffect` watches `state.phase` and the per-side modes; if the active side i
 
 ### 9.9 Launch UI
 
-In a launch phase, the active human side:
-1. Clicks one of their alive sources (silo, sub, bomber) — pulse ring confirms selection.
-2. Clicks any enemy city or silo — adds to the launch queue with `{siloId, targetId, targetSide, isBomber}`.
-3. Repeat for up to 2 missiles per silo/sub or 1 sortie per bomber.
-4. Click "✓ CONFIRM LAUNCH ORDERS".
-
-Outgoing arcs are dotted and color-coded. Missiles fired from the same silo arc in opposite directions (variant flag in `renderArc`) so they're visually distinguishable.
+1. Pick a loaded launcher on the globe or in the panel. The camera swings to the enemy.
+2. Pick targets: any living enemy city, or a silo that hasn't fired.
+3. The launcher stays selected until it's empty (2 missiles per silo or sub, 1 sortie per bomber), then the next loaded one takes over.
+4. Orders are listed with distances and can be cancelled one by one. The list also shows how many interceptors the salvo leaves for this round.
+5. Press LAUNCH, or HOLD FIRE to pass.
 
 ### 9.10 Intercept UI
 
-In an intercept phase, the active human side sees enemy missiles in flight:
-- Each incoming missile renders with a **solid trail behind** (already traveled) + **dashed path ahead**, with a small missile icon at the curve midpoint, oriented along the travel direction. A numbered badge floats above the missile.
-- **Bomber sorties cannot be intercepted** and don't appear as numbered targets — they fly through.
-- Tap own city to select an interceptor source (city pulse ring), then tap a numbered missile to assign.
+Incoming missiles appear mid-flight as numbered badges, and as rows in the panel with target, origin and combined stop chance.
+
+- Tap a missile (or +) to add an interceptor. It comes from the target's own region when possible, which has the best odds. Tap one of your cities first to choose the source yourself.
+- Up to 3 interceptors per missile.
+- **Bombers can't be intercepted.** They are listed but can't be assigned.
 
 **Intercept chance**: scales with travel distance. Closer launches give defenders less reaction time and are harder to intercept; cross-continental missiles are easier to track and intercept. Same-region defenders get a small bonus (better posture).
 
 ```
-distNorm   = clamp(0..1, (distance − 50) / 400)
+distNorm   = clamp(0..1, (great-circle km − 6500) / 7000)
 chance     = clamp(0.30..0.95, 0.40 + 0.50 × distNorm + 0.05 × sameRegion)
 ```
 
-Range is roughly **30% (point-blank, cross-region) to 95% (cross-continental, same-region)**. Multiple interceptors stack — N independent rolls compound to `1 − (1 − p)^N` survival.
+Range is roughly **40% to 95%** (a 30% floor exists but isn't reached). Multiple interceptors stack — N independent rolls compound to `1 − (1 − p)^N` survival.
 
 **Intercept cap**: `max(0, sideMax − own_launches × 3)` per round, where `sideMax` is this side's total starting interceptors. Heavy offense buys lighter defense.
 
-**Auto-assign**: two buttons (`AUTO ×1` / `AUTO ×2`) pre-fill an intercept plan: target highest-population missiles first, prefer same-region cities, stop at the cap. The human can still add or remove individual assignments before confirming.
+**Auto-assign**: `AUTO ×1` / `AUTO ×2` fill in a plan, biggest cities first, until the cap. CLEAR empties it.
 
 ### 9.11 Resolve step
 
@@ -330,44 +337,46 @@ Order of operations in `wopr_resolveRound`:
 6. **Clear queues**, increment round.
 7. **End condition check** — see §9.13.
 
+`wopr_resolveRound` also records each launch and its outcome (`hit`, `intercepted`, `shotdown`) in `state.strikes`. The UI resolves the round first, animates from that record, then commits the new state.
+
+**Known rule quirks** (long-standing, behavior not yet changed):
+- A targeted silo is always destroyed, even when the missile aimed at it is intercepted.
+- A silo destroyed in step 1 still gets its own missiles away that round.
+- CPU sides can waste interceptors on bombers.
+
 ### 9.12 DEFCON
 
-Custom semantics (inverted from real-world DEFCON for game-design clarity):
+Real-world semantics: 5 is peacetime, 1 is nuclear war.
 
-- **DEFCON 3** — peacetime/normal (initial state)
-- **DEFCON 4–5** — escalation; rises +1 each round there's at least one launch (cap at 5)
-- **DEFCON 2** — de-escalation floor; falls −1 each round with no launches (floor at 2)
+- Games start at **DEFCON 3**.
+- A round with any launch lowers it by 1 (floor 1).
+- A round with no launches raises it by 1. Reaching **5** ends the game in peace.
 
-The DefconBar lights up `level` blocks from left and uses a single tone color (red at 5, amber at 4, bright green ≤3) so high tension reads as alarming.
+The bar fills as tension rises: green at 3 and above, amber at 2, red at 1.
 
 ### 9.13 End conditions
 
-In priority order:
+In priority order. Each sets `state.outcome` (`title`, `quote`).
 
-1. **Both sides annihilated** (all cities destroyed) → `"A STRANGE GAME. THE ONLY WINNING MOVE IS NOT TO PLAY."`
-2. **One side annihilated** → other side wins; total casualties displayed.
-3. **All sources expended** on both sides (no silos/subs/bombers remaining) → silo stalemate.
-4. **DEFCON 2 reached with no launches this round** → de-escalation peace; `"DEFCON 2 — DE-ESCALATION ACHIEVED. THE ONLY WINNING MOVE IS NOT TO PLAY. STAND DOWN INITIATED."`
-
-(4) is the most common ending in CPU vs CPU sims because de-escalatory and defenseHeavy personalities tend to mutually back down.
+1. **Both sides annihilated** → mutual annihilation.
+2. **One side annihilated** → the other side wins, for what that's worth.
+3. **All launchers expended** on both sides → stalemate.
+4. **DEFCON 5** → peace, the most common ending between CPUs.
 
 ### 9.14 Help modal
 
 A "?" button at the top-right of every WOPR screen opens a Field Manual modal explaining UNITS, FLOW, INTERCEPTS, and END conditions in one phone-screen-tall card. Click outside or on the ✕ to dismiss.
 
-### 9.15 Balance numbers (CPU vs CPU, 200 games)
+### 9.15 Balance numbers (CPU vs CPU on Hard, 6,000 games)
 
-Per the in-tree simulator (`/tmp/wopr_sim2.mjs` style), with current settings (8 silos / 2 subs / 3 bombers / 2 interceptors per city):
+| Ending | Share |
+|---|---|
+| Peace (DEFCON 5) | 48% |
+| One side wins | 31% (USA 15%, USSR 15%) |
+| Mutual annihilation | 7% |
+| Stalemate | 15% |
 
-- ~43% conclusive (one side wins or mutual annihilation)
-- ~45% peace (DEFCON 2 de-escalation)
-- ~13% silo stalemate
-- 0% round-cap timeouts
-- Average game length: 4 rounds
-- Average casualties: 10M USA / 12M USSR
-- Average cities surviving: 4.5/10 each side
-
-These produce satisfying short games with clear stakes — different from the original PRD's 5-silo / 30-interceptor configuration, which had 89% silo stalemate with negligible casualties.
+Average game: 5.3 rounds, 22M casualties across both sides, 4.8 of 10 US cities surviving. Moving from the old flat map to real distances shifted every ending by less than 2 points.
 
 ### 9.16 WOPR namespace
 
@@ -386,33 +395,17 @@ Pushes to `main` trigger `.github/workflows/deploy.yml`, which builds and publis
 
 ## 11. Accepted limitations / future work
 
-- **Animated arcs during resolve** — currently arcs reveal statically. Could animate via `requestAnimationFrame` for cinematic flair.
 - **Typewriter effect on end-state quotes** — quotes appear all at once; would feel more WarGames-y per character.
-- **Smoke puffs on fired silos** — implemented as static circles; could animate.
 - **Web Worker for DaB AI** — Hard/Impossible block the main thread during their thinking budget. Acceptable for now.
 - **Go captures display** — shows the wrong side's prisoners; minor display polish needed.
-- **GTW replay** — `commanderBias` is randomized but not seeded for replay determinism.
+- **GTW replay** — per-city `bias` is randomized but not seeded for replay determinism.
 - **Sound effects / music** — not in scope.
 - **Persistence** — no localStorage; each visit is fresh.
 - **Online multiplayer** — out of scope; vs-Human is pass-and-play only.
 
-## 12. Single-file map (line ranges in `src/games.jsx`)
+## 12. Finding your way around `src/games.jsx`
 
-Approximate guidance for navigation. Line numbers shift when you edit; use `grep` to re-anchor:
-
-- ~1–62 — imports, shared constants (`DIFFICULTIES`, `MODES`), `ModeBar`/`DiffBar`/`BackButton`
-- ~63–302 — Tic-Tac-Toe
-- ~303–662 — Connect Four
-- ~663–985 — Dots & Boxes
-- ~988–1590 — Go (rules engine + AI + component)
-- ~1593–3019 — WOPR
-  - ~1593–1740 — colors, map outlines, city/silo/sub/bomber data, personalities
-  - ~1740–1900 — helpers, init, CPU AI (launches + pass + intercepts)
-  - ~1931–2080 — `wopr_resolveRound`
-  - ~2082–2100 — `WOPR_DefconBar`
-  - ~2103–2196 — `WOPR_HelpModal`
-  - ~2207–end — `WOPR` main component (state, handlers, renderers, JSX)
-- ~3021–end — `GAMES` array, `Menu`, `GameRoom` router
+In order: shared constants and shell, Tic-Tac-Toe, Connect Four, Dots & Boxes, Go, the war game (data, helpers, CPU, resolution, UI), then the menu and router.
 
 Quick navigation:
 

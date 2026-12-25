@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useMemo } from "react";
+import { Globe, scheduleStrikes, greatCircleKm, isOnHomeSoil } from "./globe.jsx";
 
 // ─── Shared constants ──────────────────────────────────────────────────────────
 const DIFFICULTIES = ["easy", "medium", "hard", "impossible"];
@@ -6,75 +7,168 @@ const DIFF_LABELS = { easy: "Easy", medium: "Medium", hard: "Hard", impossible: 
 const DIFF_COLORS = { easy: "#4ade80", medium: "#facc15", hard: "#fb923c", impossible: "#f87171" };
 const MODES = ["vs-cpu", "vs-human", "cpu-cpu"];
 const MODE_LABELS = { "vs-cpu": "vs CPU", "vs-human": "vs Human", "cpu-cpu": "CPU vs CPU" };
+const MONO = "'Courier New', monospace";
+
+// Per-game chrome colors. `dim` is the quietest text allowed: it clears 4.5:1 on `bg`.
+const THEMES = {
+  menu: { bg: "#0a0a0a", fg: "#e8e8e8", dim: "#9a9a9a", line: "#777777", on: "#ffffff" },
+  ttt:  { bg: "#0a0a0a", fg: "#e8e8e8", dim: "#9a9a9a", line: "#777777", on: "#ffffff" },
+  c4:   { bg: "#080c14", fg: "#e8e8e8", dim: "#7f9bc8", line: "#4d6a9a", on: "#cfe2f5" },
+  dab:  { bg: "#111009", fg: "#e8dcc0", dim: "#a89880", line: "#7d705b", on: "#d4c9b0" },
+  go:   { bg: "#1a1208", fg: "#e8dcc0", dim: "#b09f74", line: "#82744c", on: "#d4c9a8" },
+  wopr: { bg: "#000900", fg: "#00cc33", dim: "#00a83a", line: "#00702a", on: "#00ff41" },
+};
+
+// ─── Layout ────────────────────────────────────────────────────────────────────
+// One question decides every layout: is there room beside the play surface, or only below it?
+function useLayout() {
+  const read = () => {
+    const w = window.innerWidth, h = window.innerHeight;
+    return { w, h, wide: w >= 560 && w >= h, short: h < 480, tight: h < 720 };
+  };
+  const [layout, setLayout] = useState(read);
+  useEffect(() => {
+    const update = () => setLayout(prev => {
+      const next = read();
+      return next.w === prev.w && next.h === prev.h ? prev : next;
+    });
+    window.addEventListener("resize", update);
+    window.addEventListener("orientationchange", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("orientationchange", update);
+    };
+  }, []);
+  return layout;
+}
+
+// Padding that also clears notches and home indicators (viewport-fit=cover is on).
+const safePad = px => ["top", "right", "bottom", "left"]
+  .map(side => `max(${px}px, env(safe-area-inset-${side}))`).join(" ");
 
 // ─── Shared UI helpers ─────────────────────────────────────────────────────────
-function ModeBar({ mode, onChange }) {
+function SegBar({ label, options, labels, value, onChange, theme, colorFor, hidden = false }) {
   return (
-    <div style={{ display: "flex", gap: "6px", marginBottom: "8px" }}>
-      {MODES.map(m => (
-        <button key={m} onClick={() => onChange(m)} style={{
-          background: mode === m ? "#fff" : "transparent",
-          border: `2px solid ${mode === m ? "#fff" : "#888"}`,
-          color: mode === m ? "#0a0a0a" : "#ddd",
-          padding: "5px 10px", fontSize: "9px", letterSpacing: "0.12em",
-          textTransform: "uppercase", cursor: "pointer", borderRadius: "3px",
-          fontFamily: "'Courier New', monospace", fontWeight: "bold",
-          transition: "all 0.15s"
-        }}>{MODE_LABELS[m]}</button>
-      ))}
+    <div role="group" aria-label={label} style={{
+      display: "flex", gap: 5, width: "100%", alignItems: "center",
+      visibility: hidden ? "hidden" : "visible",   // keeps its height, so the board never jumps
+    }}>
+      {options.map(o => {
+        const active = value === o, color = colorFor?.(o) || theme.on;
+        return (
+          <button key={o} onClick={() => onChange(o)} aria-pressed={active} style={{
+            flex: "1 1 auto", minHeight: 34, padding: "0 4px",
+            background: active ? color : "transparent",
+            border: `2px solid ${active ? color : theme.line}`,
+            color: active ? theme.bg : theme.fg,
+            fontSize: 10, letterSpacing: "0.05em", textTransform: "uppercase", whiteSpace: "nowrap",
+            cursor: "pointer", borderRadius: 3, fontFamily: MONO, fontWeight: "bold",
+          }}>{labels?.[o] ?? o}</button>
+        );
+      })}
     </div>
   );
 }
 
-function DiffBar({ difficulty, onChange, color }) {
+function ActionButton({ onClick, disabled, theme, color, solid = false, children, style }) {
+  const c = color || theme.on;
   return (
-    <div style={{ display: "flex", gap: "4px", marginBottom: "8px" }}>
-      {DIFFICULTIES.map(d => (
-        <button key={d} onClick={() => onChange(d)} style={{
-          background: difficulty === d ? DIFF_COLORS[d] : "transparent",
-          border: `2px solid ${difficulty === d ? DIFF_COLORS[d] : "#777"}`,
-          color: difficulty === d ? "#0a0a0a" : "#ddd",
-          padding: "3px 8px", fontSize: "8px", letterSpacing: "0.15em",
-          textTransform: "uppercase", cursor: "pointer", borderRadius: "3px",
-          fontFamily: "'Courier New', monospace", fontWeight: "bold",
-          transition: "all 0.15s"
-        }}>{DIFF_LABELS[d]}</button>
-      ))}
-    </div>
+    <button onClick={onClick} disabled={disabled} style={{
+      minHeight: 42, padding: "0 20px",
+      background: solid ? c : "transparent", border: `2px solid ${disabled ? theme.line : c}`,
+      color: disabled ? theme.line : solid ? theme.bg : "#fff",
+      fontSize: 12, letterSpacing: "0.18em", textTransform: "uppercase",
+      cursor: disabled ? "default" : "pointer", borderRadius: 3,
+      fontWeight: "bold", fontFamily: MONO, ...style,
+    }}>{children}</button>
   );
 }
 
-function BackButton({ onBack }) {
-  return (
-    <button onClick={onBack} style={{
-      position: "absolute", top: "14px", left: "14px", zIndex: 50,
-      background: "rgba(0,0,0,0.6)", border: "2px solid #ddd",
-      color: "#fff", padding: "6px 12px", fontSize: "10px",
-      letterSpacing: "0.2em", textTransform: "uppercase",
-      cursor: "pointer", borderRadius: "3px", fontWeight: "bold",
-      fontFamily: "'Courier New', monospace", transition: "all 0.15s",
-    }}
-    onMouseEnter={e => { e.currentTarget.style.borderColor = "#fff"; e.currentTarget.style.background = "rgba(0,0,0,0.85)"; }}
-    onMouseLeave={e => { e.currentTarget.style.borderColor = "#ddd"; e.currentTarget.style.background = "rgba(0,0,0,0.6)"; }}
-    >← Menu</button>
-  );
-}
-
-// "by awryLabs" credit — shown in the same top-center position on every screen.
+// "by awryLabs" credit sits in the same top-center position on every screen.
 // Brand style: italic "awry" + bold "Labs", matching www.awrylabs.com.
-function AwryCredit() {
+function TopBar({ onBack, onHelp, theme }) {
+  const box = {
+    background: "transparent", border: `2px solid ${theme.line}`, color: "#fff",
+    height: 36, fontSize: 11, fontWeight: "bold", fontFamily: MONO, cursor: "pointer", borderRadius: 3,
+  };
   return (
-    <a href="https://www.awrylabs.com" target="_blank" rel="noopener noreferrer" style={{
-      position: "absolute", top: 16, left: "50%", transform: "translateX(-50%)",
-      zIndex: 40,
-      fontSize: 11, letterSpacing: "0.05em",
-      color: "#888", textDecoration: "none",
-      fontFamily: "'Courier New', monospace",
-      transition: "color 0.15s",
-    }}
-    onMouseEnter={e => { e.currentTarget.style.color = "#fff"; }}
-    onMouseLeave={e => { e.currentTarget.style.color = "#888"; }}
-    >by <em style={{ fontStyle: "italic" }}>awry</em><strong style={{ fontWeight: "bold" }}>Labs</strong> <span style={{ fontSize: 9 }}>↗</span></a>
+    <div style={{ display: "grid", gridTemplateColumns: "1fr auto 1fr", alignItems: "center", width: "100%", gap: 8, flexShrink: 0 }}>
+      <button onClick={onBack} style={{ ...box, justifySelf: "start", padding: "0 10px", letterSpacing: "0.12em", textTransform: "uppercase", whiteSpace: "nowrap" }}>← Menu</button>
+      <a href="https://www.awrylabs.com" target="_blank" rel="noopener noreferrer" style={{
+        fontSize: 11, letterSpacing: "0.05em", color: theme.dim, textDecoration: "none", fontFamily: MONO, padding: "10px 0", whiteSpace: "nowrap",
+      }}>by <em>awry</em><strong>Labs</strong> <span style={{ fontSize: 9 }}>↗</span></a>
+      {onHelp
+        ? <button onClick={onHelp} aria-label="Help" style={{ ...box, justifySelf: "end", width: 36, borderRadius: "50%", fontSize: 15 }}>?</button>
+        : <span />}
+    </div>
+  );
+}
+
+// Tallies under the status line. items: [{ label, value, color, sub, swatch }]
+function Scoreboard({ items, theme }) {
+  return (
+    <div style={{ display: "flex", gap: 28, justifyContent: "center" }}>
+      {items.map(({ label, value, color, sub, swatch }) => (
+        <div key={label} style={{ textAlign: "center" }}>
+          <div style={{ fontSize: 10, color: theme.dim, letterSpacing: "0.12em", marginBottom: 2 }}>{label}</div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 6, fontSize: 18, fontWeight: "bold", color }}>
+            {swatch}{value}
+          </div>
+          {sub && <div style={{ fontSize: 10, color: theme.dim }}>{sub}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// Frame shared by the four board games. Portrait stacks: bar, setup, status, board, actions.
+// Wide puts the board on the left at full height and everything else in a side panel.
+// The board gets whatever space is left; its SVG scales to fit, so there are no fixed sizes.
+function GameShell({ theme, title, subtitle, onBack, setup, status, statusColor, detail, scores, board, actions, note }) {
+  const { wide, tight } = useLayout();
+  const gap = tight ? 7 : 12;
+  const boardMin = "min(280px, 84vw)";
+  return (
+    <div style={{
+      background: theme.bg, color: theme.fg, fontFamily: MONO, userSelect: "none", WebkitUserSelect: "none",
+      minHeight: "100dvh", height: wide ? "100dvh" : undefined,
+      display: "flex", flexDirection: wide ? "row" : "column", alignItems: "center", justifyContent: "center",
+      gap: wide ? 24 : gap, padding: safePad(12),
+    }}>
+      {/* In portrait this wrapper dissolves so its children can be ordered around the board. */}
+      <div style={wide
+        ? { order: 2, width: "clamp(264px, 32vw, 360px)", maxHeight: "100%", overflowY: "auto", display: "flex", flexDirection: "column", alignItems: "center", gap }
+        : { display: "contents" }}>
+        <div style={{ order: 1, width: "100%" }}><TopBar onBack={onBack} theme={theme} /></div>
+        <div style={{ order: 2, textAlign: "center" }}>
+          <div style={{ fontSize: 13, letterSpacing: "0.35em", textIndent: "0.35em", color: theme.dim, textTransform: "uppercase", fontWeight: "bold" }}>{title}</div>
+          {subtitle && !tight && <div style={{ fontSize: 10, color: theme.dim, letterSpacing: "0.15em", marginTop: 3 }}>{subtitle}</div>}
+        </div>
+        <div style={{ order: 3, width: "100%", maxWidth: 440, display: "flex", flexDirection: "column", gap: 6 }}>{setup}</div>
+        <div style={{ order: 4, textAlign: "center" }}>
+          <div aria-live="polite" style={{ fontSize: 18, fontWeight: "bold", color: statusColor, minHeight: 24 }}>{status}</div>
+          {detail !== undefined && <div style={{ fontSize: 10, color: theme.dim, letterSpacing: "0.12em", minHeight: 14 }}>{detail}</div>}
+        </div>
+        <div style={{ order: 5 }}><Scoreboard items={scores} theme={theme} /></div>
+        <div style={{ order: 7, display: "flex", gap: 10, marginTop: 2 }}>{actions}</div>
+        <div style={{ order: 8, fontSize: 10, color: theme.dim, letterSpacing: "0.08em", textAlign: "center" }}>{note}</div>
+      </div>
+      <div style={wide
+        ? { order: 1, flex: "1 1 0", height: "100%", position: "relative", minWidth: 0, maxWidth: 760, maxHeight: 760, margin: "auto 0" }
+        : { order: 6, flex: "1 1 0", width: "100%", maxWidth: 760, minHeight: boardMin, position: "relative" }}>
+        {board}
+      </div>
+    </div>
+  );
+}
+
+// An SVG that fills its slot in the shell and letterboxes itself.
+function BoardSvg({ w, h, children, ...rest }) {
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="xMidYMid meet"
+      style={{ position: "absolute", inset: 0, width: "100%", height: "100%", display: "block" }} {...rest}>
+      {children}
+    </svg>
   );
 }
 
@@ -253,69 +347,46 @@ function TicTacToe({ onBack }) {
     ? result.winner === "draw" ? "#888" : result.winner === "X" ? "#4ade80" : "#f87171"
     : "#e8e8e8";
 
+  const theme = THEMES.ttt;
+  const CELL = 100, GAP = 8;
+  const span = CELL * 3 + GAP * 2;
+  const canPlay = !isCpuTurn && !result && mode !== "cpu-cpu";
+
   return (
-    <div style={{
-      minHeight: "100vh", background: "#0a0a0a", maxWidth: 420, margin: "0 auto", display: "flex",
-      flexDirection: "column", alignItems: "center", justifyContent: "center",
-      fontFamily: "'Courier New', monospace", color: "#e8e8e8",
-      padding: "24px", position: "relative"
-    }}>
-      <BackButton onBack={onBack} />
-      <AwryCredit />
-      <div style={{ fontSize: "12px", letterSpacing: "0.4em", color: "#888", textTransform: "uppercase", marginBottom: "10px", fontWeight: "bold" }}>
-        Tic-Tac-Toe
-      </div>
-      <ModeBar mode={mode} onChange={changeMode} />
-      {mode !== "vs-human"
-        ? <DiffBar difficulty={difficulty} onChange={d => { setDifficulty(d); resetGame(); }} />
-        : <div style={{ height: "29px", marginBottom: "8px" }} />}
-      <div style={{ height: 16 }} />
-      <div style={{ fontSize: "20px", fontWeight: "bold", marginBottom: "6px", color: statusColor }}>{statusText}</div>
-      {mode === "vs-cpu" && !result
-        ? <div style={{ fontSize: "10px", color: "#444", letterSpacing: "0.2em", marginBottom: "16px" }}>{playerGoesFirst ? "PLAYER goes first" : "CPU goes first"}</div>
-        : <div style={{ height: "16px", marginBottom: "16px" }} />}
-      <div style={{ display: "flex", gap: "28px", marginBottom: "24px" }}>
-        {[[xLabel, "X", "#4ade80"], ["DRAW", "draw", "#888"], [oLabel, "O", "#f87171"]].map(([label, key, color]) => (
-          <div key={key} style={{ textAlign: "center" }}>
-            <div style={{ fontSize: "9px", color: "#444", letterSpacing: "0.2em", marginBottom: "4px" }}>{label}</div>
-            <div style={{ fontSize: "20px", fontWeight: "bold", color }}>{scores[key]}</div>
-          </div>
-        ))}
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 96px)", gridTemplateRows: "repeat(3, 96px)", gap: "6px", marginBottom: "24px" }}>
-        {squares.map((val, i) => {
-          const isWin = winningLine.includes(i);
-          const clickable = !val && !isCpuTurn && !result && mode !== "cpu-cpu";
-          return (
-            <div key={i} onClick={() => handleClick(i)} style={{
-              width: "96px", height: "96px",
-              background: isWin ? (val === "X" ? "rgba(74,222,128,0.15)" : "rgba(248,113,113,0.15)") : flash === i ? "rgba(255,255,255,0.08)" : "#141414",
-              border: isWin ? `2px solid ${val === "X" ? "#4ade80" : "#f87171"}` : "2px solid #222",
-              borderRadius: "6px", display: "flex", alignItems: "center", justifyContent: "center",
-              fontSize: "36px", fontWeight: "bold",
-              cursor: clickable ? "pointer" : "default",
-              color: val === "X" ? "#4ade80" : "#f87171",
-              transition: "all 0.15s", userSelect: "none",
-            }}
-            onMouseEnter={e => { if (clickable) e.currentTarget.style.background = "#1e1e1e"; }}
-            onMouseLeave={e => { if (!isWin) e.currentTarget.style.background = "#141414"; }}
-            >{val || ""}</div>
-          );
-        })}
-      </div>
-      <button onClick={handleNewGame} style={{
-        background: "transparent", border: "2px solid #ddd", color: "#fff",
-        padding: "9px 24px", fontSize: "10px", letterSpacing: "0.3em",
-        textTransform: "uppercase", cursor: "pointer", borderRadius: "3px", fontWeight: "bold",
-        fontFamily: "'Courier New', monospace", transition: "all 0.2s"
-      }}
-      onMouseEnter={e => { e.currentTarget.style.borderColor = "#fff"; e.currentTarget.style.color = "#fff"; }}
-      onMouseLeave={e => { e.currentTarget.style.borderColor = "#999"; e.currentTarget.style.color = "#ddd"; }}
-      >New Game</button>
-      <div style={{ marginTop: "16px", fontSize: "10px", color: "#888", letterSpacing: "0.15em" }}>
-        X = {xLabel} &nbsp;·&nbsp; O = {oLabel}
-      </div>
-    </div>
+    <GameShell theme={theme} title="Tic-Tac-Toe" onBack={onBack}
+      setup={<>
+        <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={changeMode} theme={theme} />
+        <SegBar label="Difficulty" options={DIFFICULTIES} labels={DIFF_LABELS} value={difficulty} theme={theme}
+          colorFor={d => DIFF_COLORS[d]} hidden={mode === "vs-human"}
+          onChange={d => { setDifficulty(d); resetGame(); }} />
+      </>}
+      status={statusText} statusColor={statusColor}
+      detail={mode === "vs-cpu" && !result ? (playerGoesFirst ? "PLAYER goes first" : "CPU goes first") : ""}
+      scores={[
+        { label: xLabel, value: scores.X, color: "#4ade80" },
+        { label: "DRAW", value: scores.draw, color: theme.dim },
+        { label: oLabel, value: scores.O, color: "#f87171" },
+      ]}
+      actions={<ActionButton theme={theme} onClick={handleNewGame}>New Game</ActionButton>}
+      note={<>X = {xLabel} &nbsp;·&nbsp; O = {oLabel}</>}
+      board={
+        <BoardSvg w={span} h={span}>
+          {squares.map((val, i) => {
+            const x = (i % 3) * (CELL + GAP), y = Math.floor(i / 3) * (CELL + GAP);
+            const color = val === "X" ? "#4ade80" : "#f87171";
+            const isWin = winningLine.includes(i);
+            return (
+              <g key={i} onClick={() => handleClick(i)} style={{ cursor: canPlay && !val ? "pointer" : "default" }}>
+                <rect x={x + 1} y={y + 1} width={CELL - 2} height={CELL - 2} rx={7}
+                  fill={isWin ? color : flash === i ? "#ffffff" : "#1a1a1a"} fillOpacity={isWin ? 0.18 : flash === i ? 0.12 : 1}
+                  stroke={isWin ? color : "#3a3a3a"} strokeWidth={2} />
+                {val === "X" && <path d={`M${x + 30} ${y + 30}l40 40m0 -40l-40 40`} stroke={color} strokeWidth={9} strokeLinecap="round" />}
+                {val === "O" && <circle cx={x + CELL / 2} cy={y + CELL / 2} r={22} fill="none" stroke={color} strokeWidth={9} />}
+              </g>
+            );
+          })}
+        </BoardSvg>
+      } />
   );
 }
 
@@ -563,120 +634,69 @@ function Connect4({ onBack }) {
   const statusColor = result
     ? result.winner === "draw" ? "#888" : result.winner === "R" ? C4_COLORS.R.fill : C4_COLORS.Y.fill
     : turnColor;
+  const theme = THEMES.c4;
+  const canPlay = !result && !isCpuTurn && mode !== "cpu-cpu";
   const winCells = new Set((result?.cells || []).map(([r,c]) => `${r},${c}`));
   const boardW = C4_COLS * C4_CELL + C4_PAD * 2;
   const boardH = C4_ROWS * C4_CELL + C4_PAD * 2;
-  let dropY = null;
-  if (dropping) {
-    const topY = -C4_CELL, landY = C4_PAD + dropping.row * C4_CELL;
-    dropY = topY + (landY - topY) * dropping.progress;
-  }
+  const top = C4_CELL;                        // launch row above the board
+  const radius = C4_CELL / 2 - 6;
+  const colX = c => C4_PAD + c * C4_CELL + C4_CELL / 2;
+  const rowY = r => top + C4_PAD + r * C4_CELL + C4_CELL / 2;
+  const piece = (cx, cy, mark, opacity = 1) => (
+    <g opacity={opacity} style={{ pointerEvents: "none" }}>
+      <circle cx={cx} cy={cy} r={radius} fill={C4_COLORS[mark].fill} />
+      <ellipse cx={cx - radius * 0.2} cy={cy - radius * 0.25} rx={radius * 0.35} ry={radius * 0.22} fill={C4_COLORS[mark].shine} opacity={0.5} />
+    </g>
+  );
 
   return (
-    <div style={{
-      minHeight: "100vh", background: "#080c14", maxWidth: 420, margin: "0 auto", display: "flex",
-      flexDirection: "column", alignItems: "center", justifyContent: "center",
-      fontFamily: "'Courier New', monospace", color: "#e8e8e8",
-      padding: "12px", userSelect: "none", position: "relative"
-    }}>
-      <BackButton onBack={onBack} />
-      <AwryCredit />
-      <div style={{ fontSize: "12px", letterSpacing: "0.5em", color: "#7090c0", textTransform: "uppercase", marginBottom: "6px", fontWeight: "bold" }}>
-        Connect Four
-      </div>
-      <ModeBar mode={mode} onChange={changeMode} />
-      {mode !== "vs-human"
-        ? <DiffBar difficulty={difficulty} onChange={d => { setDifficulty(d); resetGame(); }} />
-        : <div style={{ height: "29px", marginBottom: "8px" }} />}
-      <div style={{ height: 16 }} />
-      <div style={{ fontSize: "18px", fontWeight: "bold", marginBottom: "4px", color: statusColor, minHeight: "26px" }}>{statusText}</div>
-      <div style={{ fontSize: "10px", color: "#2a3a50", letterSpacing: "0.2em", marginBottom: "8px", minHeight: "16px" }}>
-        {mode === "vs-cpu" && !result ? (playerGoesFirst ? "PLAYER goes first" : "CPU goes first") : ""}
-      </div>
-      <div style={{ display: "flex", gap: "24px", marginBottom: "10px" }}>
-        {[[rLabel, "R", C4_COLORS.R.fill], ["DRAW", "draw", "#3a4a6a"], [yLabel, "Y", C4_COLORS.Y.fill]].map(([label, key, color]) => (
-          <div key={key} style={{ textAlign: "center" }}>
-            <div style={{ fontSize: "9px", color: "#2a3a50", letterSpacing: "0.2em", marginBottom: "4px" }}>{label}</div>
-            <div style={{ fontSize: "18px", fontWeight: "bold", color }}>{scores[key]}</div>
-          </div>
-        ))}
-      </div>
-      <div style={{ position: "relative", marginBottom: "12px" }}>
-        <div style={{ position: "absolute", top: -C4_CELL, left: C4_PAD, display: "flex", zIndex: 10, height: C4_CELL }}>
-          {Array(C4_COLS).fill(null).map((_, c) => {
-            const isHover = hoverCol === c && !result && !animating && !isCpuTurn && mode !== "cpu-cpu";
-            const canDrop = c4GetRow(board, c) !== -1;
+    <GameShell theme={theme} title="Connect Four" onBack={onBack}
+      setup={<>
+        <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={changeMode} theme={theme} />
+        <SegBar label="Difficulty" options={DIFFICULTIES} labels={DIFF_LABELS} value={difficulty} theme={theme}
+          colorFor={d => DIFF_COLORS[d]} hidden={mode === "vs-human"}
+          onChange={d => { setDifficulty(d); resetGame(); }} />
+      </>}
+      status={statusText} statusColor={statusColor}
+      detail={mode === "vs-cpu" && !result ? (playerGoesFirst ? "PLAYER goes first" : "CPU goes first") : ""}
+      scores={[
+        { label: rLabel, value: scores.R, color: C4_COLORS.R.fill },
+        { label: "DRAW", value: scores.draw, color: theme.dim },
+        { label: yLabel, value: scores.Y, color: C4_COLORS.Y.fill },
+      ]}
+      actions={<ActionButton theme={theme} onClick={handleNewGame}>New Game</ActionButton>}
+      note={<>{rLabel} = RED &nbsp;·&nbsp; {yLabel} = YELLOW</>}
+      board={
+        <BoardSvg w={boardW} h={top + boardH} onMouseLeave={() => setHoverCol(null)}>
+          <rect x={0} y={top} width={boardW} height={boardH} rx={12} fill="#12264a" />
+          {board.map((row, r) => row.map((val, c) => {
+            const isWin = winCells.has(`${r},${c}`);
             return (
-              <div key={c} style={{ width: C4_CELL, height: C4_CELL, display: "flex", alignItems: "center", justifyContent: "center", cursor: canDrop && !result && !isCpuTurn && mode !== "cpu-cpu" ? "pointer" : "default" }}
-                onMouseEnter={() => setHoverCol(c)} onMouseLeave={() => setHoverCol(null)} onClick={() => handleColClick(c)}>
-                {isHover && canDrop && !dropping && (
-                  <div style={{ width: C4_CELL - 16, height: C4_CELL - 16, borderRadius: "50%", background: currentMark === "R" ? C4_COLORS.R.fill : C4_COLORS.Y.fill, opacity: 0.5, boxShadow: `0 0 12px ${currentMark === "R" ? C4_COLORS.R.glow : C4_COLORS.Y.glow}` }} />
+              <g key={`${r},${c}`}>
+                <circle cx={colX(c)} cy={rowY(r)} r={radius + 1.5} fill="#050b16" />
+                {val && piece(colX(c), rowY(r), val)}
+                {isWin && (
+                  <circle cx={colX(c)} cy={rowY(r)} r={radius + 1} fill="none" stroke="#fff" strokeWidth={2.5}>
+                    <animate attributeName="opacity" values="1;0.25;1" dur="1s" repeatCount="indefinite" />
+                  </circle>
                 )}
-              </div>
+              </g>
             );
-          })}
-        </div>
-        {dropping && dropY !== null && (
-          <div style={{ position: "absolute", left: C4_PAD + dropping.col * C4_CELL + 8, top: dropY + 8, width: C4_CELL - 16, height: C4_CELL - 16, borderRadius: "50%", background: C4_COLORS[dropping.mark].fill, boxShadow: `0 0 16px ${C4_COLORS[dropping.mark].glow}, inset 0 -4px 8px rgba(0,0,0,0.3)`, zIndex: 20, pointerEvents: "none" }}>
-            <div style={{ position: "absolute", top: "15%", left: "20%", width: "30%", height: "20%", borderRadius: "50%", background: C4_COLORS[dropping.mark].shine, opacity: 0.6 }} />
-          </div>
-        )}
-        <svg width={boardW} height={boardH} style={{ display: "block", filter: "drop-shadow(0 8px 32px rgba(0,0,0,0.6))" }} onMouseLeave={() => setHoverCol(null)}>
-          <rect x={0} y={0} width={boardW} height={boardH} rx={12} ry={12} fill="#0f1e38" />
-          {hoverCol !== null && !result && !animating && !isCpuTurn && mode !== "cpu-cpu" && (
-            <rect x={C4_PAD + hoverCol * C4_CELL} y={C4_PAD} width={C4_CELL} height={C4_ROWS * C4_CELL} fill="rgba(255,255,255,0.03)" rx={4} />
-          )}
-          {Array(C4_ROWS).fill(null).map((_, r) =>
-            Array(C4_COLS).fill(null).map((_, c) => {
-              const val = board[r][c];
-              const isWin = winCells.has(`${r},${c}`);
-              const isDropping = dropping && dropping.col === c && dropping.row === r;
-              const cx = C4_PAD + c * C4_CELL + C4_CELL / 2;
-              const cy = C4_PAD + r * C4_CELL + C4_CELL / 2;
-              const radius = C4_CELL / 2 - 8;
-              return (
-                <g key={`${r},${c}`} onClick={() => handleColClick(c)} onMouseEnter={() => setHoverCol(c)} style={{ cursor: !result && !isCpuTurn && mode !== "cpu-cpu" ? "pointer" : "default" }}>
-                  <circle cx={cx} cy={cy} r={radius + 2} fill="#080c14" />
-                  {val && !isDropping && (
-                    <g>
-                      <circle cx={cx} cy={cy} r={radius} fill={C4_COLORS[val].fill} opacity={isWin ? 1 : 0.9} />
-                      {isWin && (
-                        <circle cx={cx} cy={cy} r={radius + 3} fill="none" stroke={C4_COLORS[val].fill} strokeWidth={2} opacity={0.8}>
-                          <animate attributeName="r" values={`${radius+2};${radius+6};${radius+2}`} dur="1s" repeatCount="indefinite" />
-                          <animate attributeName="opacity" values="0.8;0.2;0.8" dur="1s" repeatCount="indefinite" />
-                        </circle>
-                      )}
-                      <ellipse cx={cx - radius * 0.2} cy={cy - radius * 0.25} rx={radius * 0.35} ry={radius * 0.22} fill={C4_COLORS[val].shine} opacity={0.5} />
-                    </g>
-                  )}
-                  {!val && <circle cx={cx} cy={cy} r={radius} fill="#06101e" />}
-                </g>
-              );
-            })
-          )}
-          {Array(C4_COLS + 1).fill(null).map((_, i) => <line key={`v${i}`} x1={C4_PAD + i * C4_CELL} y1={C4_PAD} x2={C4_PAD + i * C4_CELL} y2={boardH - C4_PAD} stroke="#0a1828" strokeWidth={1} opacity={0.5} />)}
-          {Array(C4_ROWS + 1).fill(null).map((_, i) => <line key={`h${i}`} x1={C4_PAD} y1={C4_PAD + i * C4_CELL} x2={boardW - C4_PAD} y2={C4_PAD + i * C4_CELL} stroke="#0a1828" strokeWidth={1} opacity={0.5} />)}
-        </svg>
-        <div style={{ position: "absolute", top: C4_PAD, left: C4_PAD, display: "flex", height: C4_ROWS * C4_CELL, zIndex: 5 }}>
-          {Array(C4_COLS).fill(null).map((_, c) => (
-            <div key={c} style={{ width: C4_CELL, height: "100%", cursor: !result && !isCpuTurn && mode !== "cpu-cpu" && c4GetRow(board,c) !== -1 ? "pointer" : "default" }}
-              onClick={() => handleColClick(c)} onMouseEnter={() => setHoverCol(c)} onMouseLeave={() => setHoverCol(null)} />
+          }))}
+          {hoverCol !== null && canPlay && !animating && c4GetRow(board, hoverCol) !== -1 && <>
+            <rect x={C4_PAD + hoverCol * C4_CELL} y={top + C4_PAD} width={C4_CELL} height={C4_ROWS * C4_CELL} rx={4} fill="#fff" opacity={0.05} />
+            {piece(colX(hoverCol), top / 2, currentMark, 0.5)}
+          </>}
+          {dropping && piece(colX(dropping.col), top / 2 + (rowY(dropping.row) - top / 2) * dropping.progress, dropping.mark)}
+          {/* Whole-column tap targets, including the launch row */}
+          {Array.from({ length: C4_COLS }, (_, c) => (
+            <rect key={c} x={C4_PAD + c * C4_CELL} y={0} width={C4_CELL} height={top + boardH} fill="transparent"
+              style={{ cursor: canPlay && c4GetRow(board, c) !== -1 ? "pointer" : "default" }}
+              onMouseEnter={() => setHoverCol(c)} onClick={() => handleColClick(c)} />
           ))}
-        </div>
-      </div>
-      <button onClick={handleNewGame} style={{
-        background: "transparent", border: "2px solid #cfe2f5", color: "#fff",
-        padding: "8px 20px", fontSize: "10px", letterSpacing: "0.3em",
-        textTransform: "uppercase", cursor: "pointer", borderRadius: "3px", fontWeight: "bold",
-        fontFamily: "'Courier New', monospace", transition: "all 0.2s"
-      }}
-      onMouseEnter={e => { e.currentTarget.style.borderColor = "#cfe2f5"; e.currentTarget.style.color = "#fff"; }}
-      onMouseLeave={e => { e.currentTarget.style.borderColor = "#8ab0d0"; e.currentTarget.style.color = "#cfe2f5"; }}
-      >New Game</button>
-      <div style={{ marginTop: "14px", fontSize: "10px", color: "#7090c0", letterSpacing: "0.15em" }}>
-        {rLabel} = RED &nbsp;·&nbsp; {yLabel} = YELLOW
-      </div>
-    </div>
+        </BoardSvg>
+      } />
   );
 }
 
@@ -899,108 +919,72 @@ function DotsAndBoxes({ onBack }) {
   const winner = gameState.done ? (gameState.scores.P1 > gameState.scores.P2 ? "P1" : gameState.scores.P2 > gameState.scores.P1 ? "P2" : "draw") : null;
   const statusText = gameState.done ? (winner === "draw" ? "Draw!" : `${winner === "P1" ? p1Label : p2Label} wins!`) : `${gameState.turn === "P1" ? p1Label : p2Label}'s turn`;
   const statusColor = gameState.done ? (winner === "draw" ? "#888" : winner === "P1" ? DAB_P1 : DAB_P2) : gameState.turn === "P1" ? DAB_P1 : DAB_P2;
-  const svgW = N * DAB_CELL + DAB_MARGIN * 2;
-  const svgH = N * DAB_CELL + DAB_MARGIN * 2;
-  const dx = c => DAB_MARGIN + c * DAB_CELL;
-  const dy = r => DAB_MARGIN + r * DAB_CELL;
-  const HIT = 10;
+  const theme = THEMES.dab;
+  const span = N * DAB_CELL + DAB_MARGIN * 2;
+  const at = i => DAB_MARGIN + i * DAB_CELL;
+  const canPlay = !isCpuTurn && !gameState.done && mode !== "cpu-cpu";
+  const half = DAB_CELL / 2;
+
+  // One edge: a diamond tap target reaching the neighbouring cell centres (so targets tile the
+  // board without overlapping and are as large as they can be), plus the visible line.
+  function renderEdge(type, r, c) {
+    const isH = type === "h";
+    const placed = isH ? gameState.h[r][c] : gameState.v[r][c];
+    const lm = gameState.lastMove;
+    const isLast = lm?.type === type && lm.r === r && lm.c === c;
+    const isHover = hover?.type === type && hover.r === r && hover.c === c;
+    const canClick = !placed && canPlay;
+    const x = at(c), y = at(r), inset = DAB_DOT_R + 2;
+    const target = isH
+      ? `${x},${y} ${x + half},${y - half} ${x + DAB_CELL},${y} ${x + half},${y + half}`
+      : `${x},${y} ${x + half},${y + half} ${x},${y + DAB_CELL} ${x - half},${y + half}`;
+    const line = isH
+      ? { x1: x + inset, y1: y, x2: x + DAB_CELL - inset, y2: y }
+      : { x1: x, y1: y + inset, x2: x, y2: y + DAB_CELL - inset };
+    return (
+      <g key={`${type}-${r}-${c}`}>
+        <polygon points={target} fill="transparent" style={{ cursor: canClick ? "pointer" : "default" }}
+          onMouseEnter={() => canClick && setHover({ type, r, c })} onMouseLeave={() => setHover(null)}
+          onClick={() => handleEdgeClick(type, r, c)} />
+        <line {...line} strokeLinecap="round" style={{ pointerEvents: "none", transition: "stroke 0.1s" }}
+          stroke={placed ? (isLast ? (lm.player === "P1" ? DAB_P1 : DAB_P2) : "#8a7f6c") : isHover ? DAB_HOVER : "#3a3324"}
+          strokeWidth={placed ? (isLast ? 3.5 : 2.5) : isHover ? 2 : 1.5} />
+      </g>
+    );
+  }
 
   return (
-    <div style={{ minHeight: "100vh", background: "#111009", maxWidth: 420, margin: "0 auto", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", fontFamily: "'Courier New', monospace", color: "#d4c9b0", padding: "16px", userSelect: "none", position: "relative" }}>
-      <BackButton onBack={onBack} />
-      <AwryCredit />
-      <div style={{ fontSize: "10px", letterSpacing: "0.5em", color: "#5a5040", textTransform: "uppercase", marginBottom: "4px" }}>Dots & Boxes</div>
-      <div style={{ fontSize: "9px", color: "#3a3028", letterSpacing: "0.2em", marginBottom: "10px" }}>Édouard Lucas · 1889</div>
-
-      <div style={{ display: "flex", gap: "5px", marginBottom: "7px" }}>
-        {MODES.map(m => (
-          <button key={m} onClick={() => changeMode(m)} style={{ background: mode===m?"#d4c9b0":"transparent", border:`2px solid ${mode===m?"#d4c9b0":"#a09280"}`, color:mode===m?"#111009":"#e8dcc0", padding:"4px 9px", fontSize:"8px", letterSpacing:"0.12em", textTransform:"uppercase", cursor:"pointer", borderRadius:"2px", fontFamily:"'Courier New', monospace", fontWeight:"bold" }}>{MODE_LABELS[m]}</button>
-        ))}
-      </div>
-
-      {mode !== "vs-human"
-        ? <div style={{ display: "flex", gap: "4px", marginBottom: "7px" }}>
-            {DIFFICULTIES.map(d => (
-              <button key={d} onClick={() => { setDifficulty(d); newGame(); }} style={{ background:difficulty===d?DIFF_COLORS[d]:"transparent", border:`2px solid ${difficulty===d?DIFF_COLORS[d]:"#a09280"}`, color:difficulty===d?"#111009":"#e8dcc0", padding:"3px 7px", fontSize:"8px", letterSpacing:"0.15em", textTransform:"uppercase", cursor:"pointer", borderRadius:"2px", fontFamily:"'Courier New', monospace", fontWeight:"bold" }}>{DIFF_LABELS[d]}</button>
-            ))}
-          </div>
-        : <div style={{ height: "21px", marginBottom: "7px" }} />}
-
-      <div style={{ display: "flex", gap: "5px", marginBottom: "26px", alignItems: "center" }}>
-        <span style={{ fontSize: "8px", color: "#a89880", letterSpacing: "0.2em", marginRight: "4px" }}>GRID</span>
-        {DAB_SIZES.map(s => (
-          <button key={s} onClick={() => changeN(s)} style={{ background:N===s?"#8a7a60":"transparent", border:`2px solid ${N===s?"#8a7a60":"#a09280"}`, color:N===s?"#111009":"#e8dcc0", padding:"3px 8px", fontSize:"8px", letterSpacing:"0.1em", cursor:"pointer", borderRadius:"2px", fontFamily:"'Courier New', monospace", fontWeight:"bold" }}>{s}×{s}</button>
-        ))}
-      </div>
-
-      <div style={{ fontSize: "16px", fontWeight: "bold", color: statusColor, marginBottom: "4px", minHeight: "22px", letterSpacing: "0.05em" }}>
-        {thinking ? <span style={{ color: "#8a7a60" }}>Thinking…</span> : statusText}
-      </div>
-
-      <div style={{ display: "flex", gap: "32px", marginBottom: "10px" }}>
-        {[[p1Label,"P1",DAB_P1],["DRAW","draw","#5a5040"],[p2Label,"P2",DAB_P2]].map(([label,key,color]) => (
-          <div key={key} style={{ textAlign: "center" }}>
-            <div style={{ fontSize: "8px", color: "#4a4030", letterSpacing: "0.2em", marginBottom: "2px" }}>{label}</div>
-            <div style={{ fontSize: "18px", fontWeight: "bold", color }}>{key==="draw"?0:gameState.scores[key]}</div>
-            {key !== "draw" && <div style={{ fontSize: "8px", color: "#3a3028", marginTop: "1px" }}>{matchScores[key]}W</div>}
-          </div>
-        ))}
-      </div>
-
-      <svg width={svgW} height={svgH} style={{ display: "block", overflow: "visible" }} onMouseLeave={() => setHover(null)}>
-        {Array(N).fill(null).map((_,r) => Array(N).fill(null).map((_,c) => {
-          const owner = gameState.boxes[r][c];
-          if (!owner) return null;
-          return <rect key={`box-${r}-${c}`} x={dx(c)+1} y={dy(r)+1} width={DAB_CELL-2} height={DAB_CELL-2} fill={owner==="P1"?`${DAB_P1}30`:`${DAB_P2}30`} />;
-        }))}
-
-        {Array(N+1).fill(null).map((_,r) => Array(N).fill(null).map((_,c) => {
-          const placed = gameState.h[r][c];
-          const isLast = gameState.lastMove?.type==="h" && gameState.lastMove.r===r && gameState.lastMove.c===c;
-          const isHover = hover?.type==="h" && hover.r===r && hover.c===c;
-          const x1=dx(c)+DAB_DOT_R+2, x2=dx(c+1)-DAB_DOT_R-2, y=dy(r);
-          const canClick = !placed && !isCpuTurn && !gameState.done && mode!=="cpu-cpu";
-          const lastMover = gameState.lastMove?.player;
-          return (
-            <g key={`h-${r}-${c}`}>
-              <rect x={x1} y={y-HIT} width={x2-x1} height={HIT*2} fill="transparent" style={{cursor:canClick?"pointer":"default"}} onMouseEnter={()=>canClick&&setHover({type:"h",r,c})} onMouseLeave={()=>setHover(null)} onClick={()=>handleEdgeClick("h",r,c)} />
-              <line x1={x1} y1={y} x2={x2} y2={y} stroke={placed?(isLast?(lastMover==="P1"?DAB_P1:DAB_P2):"#5a5248"):isHover?DAB_HOVER:"#2a2518"} strokeWidth={placed?(isLast?3.5:2.5):isHover?2:1.5} strokeLinecap="round" style={{pointerEvents:"none",transition:"stroke 0.1s"}} />
+    <GameShell theme={theme} title="Dots & Boxes" subtitle="Édouard Lucas · 1889" onBack={onBack}
+      setup={<>
+        <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={changeMode} theme={theme} />
+        <SegBar label="Difficulty" options={DIFFICULTIES} labels={DIFF_LABELS} value={difficulty} theme={theme}
+          colorFor={d => DIFF_COLORS[d]} hidden={mode === "vs-human"}
+          onChange={d => { setDifficulty(d); newGame(); }} />
+        <SegBar label="Grid size" options={DAB_SIZES} labels={{ 4: "4×4", 6: "6×6", 8: "8×8" }} value={N} onChange={changeN} theme={theme} />
+      </>}
+      status={thinking ? "Thinking…" : statusText} statusColor={thinking ? theme.dim : statusColor}
+      scores={[["P1", p1Label, DAB_P1], ["P2", p2Label, DAB_P2]].map(([key, label, color]) => (
+        { label, value: gameState.scores[key], color, sub: `${matchScores[key]} won` }))}
+      actions={<ActionButton theme={theme} onClick={newGame}>New Game</ActionButton>}
+      note={<>{p1Label} = RED &nbsp;·&nbsp; {p2Label} = BLUE</>}
+      board={
+        <BoardSvg w={span} h={span} onMouseLeave={() => setHover(null)}>
+          {gameState.boxes.map((row, r) => row.map((owner, c) => owner && (
+            <g key={`box-${r}-${c}`}>
+              <rect x={at(c) + 1} y={at(r) + 1} width={DAB_CELL - 2} height={DAB_CELL - 2} fill={owner === "P1" ? DAB_P1 : DAB_P2} opacity={0.2} />
+              <text x={at(c) + half} y={at(r) + half + 4} textAnchor="middle" fontSize={13} fontFamily={MONO} fontWeight="bold"
+                fill={owner === "P1" ? DAB_P1 : DAB_P2} opacity={0.85}>
+                {mode === "vs-cpu" ? (owner === "P1" ? "P" : "C") : owner[1]}
+              </text>
             </g>
-          );
-        }))}
-
-        {Array(N).fill(null).map((_,r) => Array(N+1).fill(null).map((_,c) => {
-          const placed = gameState.v[r][c];
-          const isLast = gameState.lastMove?.type==="v" && gameState.lastMove.r===r && gameState.lastMove.c===c;
-          const isHover = hover?.type==="v" && hover.r===r && hover.c===c;
-          const x=dx(c), y1=dy(r)+DAB_DOT_R+2, y2=dy(r+1)-DAB_DOT_R-2;
-          const canClick = !placed && !isCpuTurn && !gameState.done && mode!=="cpu-cpu";
-          const lastMover = gameState.lastMove?.player;
-          return (
-            <g key={`v-${r}-${c}`}>
-              <rect x={x-HIT} y={y1} width={HIT*2} height={y2-y1} fill="transparent" style={{cursor:canClick?"pointer":"default"}} onMouseEnter={()=>canClick&&setHover({type:"v",r,c})} onMouseLeave={()=>setHover(null)} onClick={()=>handleEdgeClick("v",r,c)} />
-              <line x1={x} y1={y1} x2={x} y2={y2} stroke={placed?(isLast?(lastMover==="P1"?DAB_P1:DAB_P2):"#5a5248"):isHover?DAB_HOVER:"#2a2518"} strokeWidth={placed?(isLast?3.5:2.5):isHover?2:1.5} strokeLinecap="round" style={{pointerEvents:"none",transition:"stroke 0.1s"}} />
-            </g>
-          );
-        }))}
-
-        {Array(N).fill(null).map((_,r) => Array(N).fill(null).map((_,c) => {
-          const owner = gameState.boxes[r][c];
-          if (!owner) return null;
-          const label = owner==="P1"?(mode==="vs-human"?"1":mode==="cpu-cpu"?"1":"P"):(mode==="vs-human"?"2":mode==="cpu-cpu"?"2":"C");
-          return <text key={`lbl-${r}-${c}`} x={dx(c)+DAB_CELL/2} y={dy(r)+DAB_CELL/2+4} textAnchor="middle" fontSize={13} fontFamily="'Courier New', monospace" fontWeight="bold" fill={owner==="P1"?DAB_P1:DAB_P2} opacity={0.7} style={{pointerEvents:"none"}}>{label}</text>;
-        }))}
-
-        {Array(N+1).fill(null).map((_,r) => Array(N+1).fill(null).map((_,c) => (
-          <circle key={`dot-${r}-${c}`} cx={dx(c)} cy={dy(r)} r={DAB_DOT_R} fill={DAB_DOT} style={{pointerEvents:"none"}} />
-        )))}
-      </svg>
-
-      <button onClick={newGame} style={{ marginTop:"16px", background:"transparent", border:"1px solid #c8b89a", color:"#e8dcc0", padding:"8px 22px", fontSize:"10px", letterSpacing:"0.3em", textTransform:"uppercase", cursor:"pointer", borderRadius:"2px", fontWeight:"bold", fontFamily:"'Courier New', monospace", transition:"all 0.2s" }}
-        onMouseEnter={e=>{e.currentTarget.style.borderColor="#fff";e.currentTarget.style.color="#fff";}}
-        onMouseLeave={e=>{e.currentTarget.style.borderColor="#c8b89a";e.currentTarget.style.color="#e8dcc0";}}>New Game</button>
-      <div style={{ marginTop:"10px", fontSize:"8px", color:"#2a2018", letterSpacing:"0.15em" }}>{p1Label} = RED &nbsp;·&nbsp; {p2Label} = BLUE</div>
-    </div>
+          )))}
+          {gameState.h.map((row, r) => row.map((_, c) => renderEdge("h", r, c)))}
+          {gameState.v.map((row, r) => row.map((_, c) => renderEdge("v", r, c)))}
+          {Array.from({ length: (N + 1) ** 2 }, (_, i) => (
+            <circle key={i} cx={at(i % (N + 1))} cy={at(Math.floor(i / (N + 1)))} r={DAB_DOT_R} fill={DAB_DOT} style={{ pointerEvents: "none" }} />
+          ))}
+        </BoardSvg>
+      } />
   );
 }
 
@@ -1441,172 +1425,90 @@ function GoGame({ onBack }) {
     return [];
   }
 
+  const theme = THEMES.go;
   const canClick = !isCpuTurn && !gs.done && mode !== "cpu-cpu";
+  const stone = color => <span style={{ width: 12, height: 12, borderRadius: "50%", background: color, border: `1px solid ${theme.line}` }} />;
+  const tally = key => gs.done ? (key === "B" ? bScore : wScore).toFixed(1) : `×${gs.captured[key] || 0}`;
+  const tallyNote = key => `${gs.done ? "pts" : "cap"} · ${matchScores[key]} won`;
 
   return (
-    <div style={{
-      minHeight: "100vh", background: "#1a1208", maxWidth: 420, margin: "0 auto", display: "flex",
-      flexDirection: "column", alignItems: "center", justifyContent: "center",
-      fontFamily: "'Courier New', monospace", color: "#d4c9a8",
-      padding: "16px", userSelect: "none", position: "relative",
-    }}>
-      <BackButton onBack={onBack} />
-      <AwryCredit />
-      <div style={{ fontSize: "10px", letterSpacing: "0.5em", color: "#5a4a28", textTransform: "uppercase", marginBottom: "4px" }}>Go</div>
-      <div style={{ fontSize: "9px", color: "#3a3018", letterSpacing: "0.2em", marginBottom: "10px" }}>圍棋 · 2500 years old</div>
-
-      <div style={{ display: "flex", gap: "5px", marginBottom: "7px" }}>
-        {MODES.map(m => (
-          <button key={m} onClick={() => changeMode(m)} style={{
-            background: mode===m ? "#d4c9a8" : "transparent",
-            border: `2px solid ${mode===m ? "#d4c9a8" : "#a89870"}`,
-            color: mode===m ? "#1a1208" : "#e8dcc0",
-            padding: "4px 9px", fontSize: "8px", letterSpacing: "0.12em",
-            textTransform: "uppercase", cursor: "pointer", borderRadius: "2px",
-            fontFamily: "'Courier New', monospace", fontWeight: "bold",
-          }}>{MODE_LABELS[m]}</button>
-        ))}
-      </div>
-
-      {mode !== "vs-human"
-        ? <div style={{ display: "flex", gap: "4px", marginBottom: "7px" }}>
-            {GO_DIFFICULTIES.map(d => (
-              <button key={d} onClick={() => { setDifficulty(d); newGame(); }} style={{
-                background: difficulty===d ? DIFF_COLORS[d] : "transparent",
-                border: `2px solid ${difficulty===d ? DIFF_COLORS[d] : "#a89870"}`,
-                color: difficulty===d ? "#1a1208" : "#e8dcc0",
-                padding: "3px 7px", fontSize: "8px", letterSpacing: "0.15em",
-                textTransform: "uppercase", cursor: "pointer", borderRadius: "2px",
-                fontFamily: "'Courier New', monospace", fontWeight: "bold",
-              }}>{DIFF_LABELS[d]}</button>
-            ))}
-          </div>
-        : <div style={{ height: "21px", marginBottom: "7px" }} />}
-
-      <div style={{ display: "flex", gap: "5px", marginBottom: "26px", alignItems: "center" }}>
-        <span style={{ fontSize: "8px", color: "#a89870", letterSpacing: "0.2em", marginRight: "4px" }}>BOARD</span>
-        {GO_SIZES.map(s => (
-          <button key={s} onClick={() => changeN(s)} style={{
-            background: N===s ? "#8a7a40" : "transparent",
-            border: `2px solid ${N===s ? "#8a7a40" : "#a89870"}`,
-            color: N===s ? "#1a1208" : "#e8dcc0",
-            padding: "3px 8px", fontSize: "8px", letterSpacing: "0.1em",
-            cursor: "pointer", borderRadius: "2px",
-            fontFamily: "'Courier New', monospace", fontWeight: "bold",
-          }}>{s}×{s}</button>
-        ))}
-      </div>
-
-      <div style={{ fontSize: "13px", fontWeight: "bold", color: statusColor, marginBottom: "6px", minHeight: "20px", letterSpacing: "0.04em", textAlign: "center", maxWidth: svgW }}>
-        {thinking ? <span style={{ color: "#8a7a40" }}>Thinking…</span> : statusText}
-      </div>
-
-      <div style={{ display: "flex", gap: "28px", marginBottom: "10px", alignItems: "center" }}>
-        {[[bLabel, "B", "#c8b89a", GO_B_COLOR], [wLabel, "W", "#e8dcc0", GO_W_COLOR]].map(([label, key, textCol, stoneCol]) => (
-          <div key={key} style={{ textAlign: "center" }}>
-            <div style={{ fontSize: "8px", color: "#4a3a18", letterSpacing: "0.2em", marginBottom: "2px" }}>{label}</div>
-            <div style={{ display: "flex", alignItems: "center", gap: "6px", justifyContent: "center" }}>
-              <div style={{ width: 12, height: 12, borderRadius: "50%", background: stoneCol, border: key==="W"?"1px solid #888":"none" }} />
-              <div style={{ fontSize: "14px", fontWeight: "bold", color: textCol }}>
-                {gs.done ? (key === "B" ? bScore.toFixed(1) : wScore.toFixed(1)) : `×${gs.captured[key] || 0}`}
-              </div>
-            </div>
-            <div style={{ fontSize: "8px", color: "#3a3018", marginTop: "1px" }}>{gs.done ? "pts" : "cap"} · {matchScores[key]}W</div>
-          </div>
-        ))}
-        <div style={{ textAlign: "center" }}>
-          <div style={{ fontSize: "8px", color: "#3a3018", letterSpacing: "0.15em", marginBottom: "2px" }}>KOMI</div>
-          <div style={{ fontSize: "14px", fontWeight: "bold", color: "#6a5a30" }}>6.5</div>
-        </div>
-      </div>
-
-      <svg width={svgW} height={svgH} style={{ display: "block", borderRadius: "4px", filter: "drop-shadow(0 4px 16px rgba(0,0,0,0.6))" }} onMouseLeave={() => setHover(null)}>
-        <rect x={0} y={0} width={svgW} height={svgH} fill={GO_BOARD_BG} rx={4} />
-        {Array(N).fill(null).map((_, i) => (
-          <g key={`grid-${i}`}>
-            <line x1={px(0)} y1={py(i)} x2={px(N-1)} y2={py(i)} stroke={GO_LINE_CLR} strokeWidth={0.8} />
-            <line x1={px(i)} y1={py(0)} x2={px(i)} y2={py(N-1)} stroke={GO_LINE_CLR} strokeWidth={0.8} />
-          </g>
-        ))}
-        {starPoints(N).map(([r, c]) => (
-          <circle key={`star-${r}-${c}`} cx={px(c)} cy={py(r)} r={3} fill={GO_LINE_CLR} />
-        ))}
-        {hover && canClick && !gs.board[hover.r][hover.c] && (() => {
-          const result = go_tryPlace(gs.board, hover.r, hover.c, gs.turn, N, gs.history);
-          if (!result.valid) return null;
-          return (
-            <circle cx={px(hover.c)} cy={py(hover.r)} r={GO_STONE_R}
-              fill={gs.turn === GO_BLACK ? GO_B_COLOR : GO_W_COLOR}
-              opacity={0.4} style={{ pointerEvents: "none" }} />
-          );
-        })()}
-        {Array(N).fill(null).map((_, r) =>
-          Array(N).fill(null).map((_, c) => {
-            const stone = gs.board[r][c];
-            if (!stone) return null;
-            const isLast = gs.lastMove && gs.lastMove !== "pass" && gs.lastMove.r === r && gs.lastMove.c === c;
-            const isBlack = stone === GO_BLACK;
-            return (
-              <g key={`stone-${r}-${c}`}>
-                <circle cx={px(c)} cy={py(r)} r={GO_STONE_R}
-                  fill={isBlack ? GO_B_COLOR : GO_W_COLOR}
-                  stroke={isBlack ? "#3a2a10" : "#b0a080"} strokeWidth={0.8} />
-                <ellipse cx={px(c) - GO_STONE_R * 0.25} cy={py(r) - GO_STONE_R * 0.25}
-                  rx={GO_STONE_R * 0.35} ry={GO_STONE_R * 0.25}
-                  fill={isBlack ? "rgba(255,255,255,0.15)" : "rgba(255,255,255,0.6)"}
-                  style={{ pointerEvents: "none" }} />
-                {isLast && (
-                  <circle cx={px(c)} cy={py(r)} r={5}
-                    fill={isBlack ? "rgba(255,255,255,0.6)" : "rgba(0,0,0,0.4)"}
-                    style={{ pointerEvents: "none" }} />
-                )}
+    <GameShell theme={theme} title="Go" subtitle="圍棋 · 2500 years old" onBack={onBack}
+      setup={<>
+        <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={mode} onChange={changeMode} theme={theme} />
+        <SegBar label="Difficulty" options={GO_DIFFICULTIES} labels={DIFF_LABELS} value={difficulty} theme={theme}
+          colorFor={d => DIFF_COLORS[d]} hidden={mode === "vs-human"}
+          onChange={d => { setDifficulty(d); newGame(); }} />
+        <SegBar label="Board size" options={GO_SIZES} labels={{ 5: "5×5", 7: "7×7", 9: "9×9" }} value={N} onChange={changeN} theme={theme} />
+      </>}
+      status={<span style={{ fontSize: 15 }}>{thinking ? "Thinking…" : statusText}</span>} statusColor={thinking ? theme.dim : statusColor}
+      scores={[
+        { label: bLabel, value: tally("B"), color: theme.fg, swatch: stone(GO_B_COLOR), sub: tallyNote("B") },
+        { label: wLabel, value: tally("W"), color: theme.fg, swatch: stone(GO_W_COLOR), sub: tallyNote("W") },
+        { label: "KOMI", value: "6.5", color: theme.dim },
+      ]}
+      actions={<>
+        {!gs.done && mode !== "cpu-cpu" && <ActionButton theme={theme} onClick={handlePass} disabled={isCpuTurn}>Pass</ActionButton>}
+        <ActionButton theme={theme} onClick={newGame}>New Game</ActionButton>
+      </>}
+      note={<>{bLabel} = BLACK · {wLabel} = WHITE · two passes ends game</>}
+      board={
+        <BoardSvg w={svgW} h={svgH} onMouseLeave={() => setHover(null)}>
+            <rect x={0} y={0} width={svgW} height={svgH} fill={GO_BOARD_BG} rx={4} />
+            {Array(N).fill(null).map((_, i) => (
+              <g key={`grid-${i}`}>
+                <line x1={px(0)} y1={py(i)} x2={px(N-1)} y2={py(i)} stroke={GO_LINE_CLR} strokeWidth={0.8} />
+                <line x1={px(i)} y1={py(0)} x2={px(i)} y2={py(N-1)} stroke={GO_LINE_CLR} strokeWidth={0.8} />
               </g>
-            );
-          })
-        )}
-        {Array(N).fill(null).map((_, r) =>
-          Array(N).fill(null).map((_, c) => (
-            <rect key={`hit-${r}-${c}`}
-              x={px(c) - GO_CELL/2} y={py(r) - GO_CELL/2}
-              width={GO_CELL} height={GO_CELL} fill="transparent"
-              style={{ cursor: canClick && !gs.board[r][c] ? "pointer" : "default" }}
-              onMouseEnter={() => canClick && setHover({ r, c })}
-              onMouseLeave={() => setHover(null)}
-              onClick={() => handleIntersectionClick(r, c)} />
-          ))
-        )}
-      </svg>
-
-      <div style={{ display: "flex", gap: "10px", marginTop: "14px" }}>
-        {!gs.done && mode !== "cpu-cpu" && (
-          <button onClick={handlePass} disabled={isCpuTurn} style={{
-            background: "transparent",
-            border: `2px solid ${isCpuTurn ? "#5a4a28" : "#f0e8c8"}`,
-            color: isCpuTurn ? "#5a4a28" : "#f0e8c8",
-            padding: "8px 18px", fontSize: "10px", letterSpacing: "0.25em",
-            textTransform: "uppercase", cursor: isCpuTurn ? "default" : "pointer",
-            borderRadius: "2px", fontWeight: "bold",
-            fontFamily: "'Courier New', monospace", transition: "all 0.2s",
-          }}
-          onMouseEnter={e => { if (!isCpuTurn) { e.currentTarget.style.borderColor="#fff"; e.currentTarget.style.color="#fff"; }}}
-          onMouseLeave={e => { if (!isCpuTurn) { e.currentTarget.style.borderColor="#d4c9a8"; e.currentTarget.style.color="#f0e8c8"; }}}
-          >Pass</button>
-        )}
-        <button onClick={newGame} style={{
-          background: "transparent", border: "2px solid #f0e8c8", color: "#fff",
-          padding: "8px 20px", fontSize: "10px", letterSpacing: "0.3em",
-          textTransform: "uppercase", cursor: "pointer", borderRadius: "2px",
-          fontWeight: "bold", fontFamily: "'Courier New', monospace", transition: "all 0.2s",
-        }}
-        onMouseEnter={e => { e.currentTarget.style.borderColor="#fff"; e.currentTarget.style.color="#fff"; }}
-        onMouseLeave={e => { e.currentTarget.style.borderColor="#d4c9a8"; e.currentTarget.style.color="#f0e8c8"; }}
-        >New Game</button>
-      </div>
-
-      <div style={{ marginTop: "10px", fontSize: "8px", color: "#2a2010", letterSpacing: "0.15em" }}>
-        {bLabel} = BLACK · {wLabel} = WHITE · two passes ends game
-      </div>
-    </div>
+            ))}
+            {starPoints(N).map(([r, c]) => (
+              <circle key={`star-${r}-${c}`} cx={px(c)} cy={py(r)} r={3} fill={GO_LINE_CLR} />
+            ))}
+            {hover && canClick && !gs.board[hover.r][hover.c] && (() => {
+              const result = go_tryPlace(gs.board, hover.r, hover.c, gs.turn, N, gs.history);
+              if (!result.valid) return null;
+              return (
+                <circle cx={px(hover.c)} cy={py(hover.r)} r={GO_STONE_R}
+                  fill={gs.turn === GO_BLACK ? GO_B_COLOR : GO_W_COLOR}
+                  opacity={0.4} style={{ pointerEvents: "none" }} />
+              );
+            })()}
+            {Array(N).fill(null).map((_, r) =>
+              Array(N).fill(null).map((_, c) => {
+                const stone = gs.board[r][c];
+                if (!stone) return null;
+                const isLast = gs.lastMove && gs.lastMove !== "pass" && gs.lastMove.r === r && gs.lastMove.c === c;
+                const isBlack = stone === GO_BLACK;
+                return (
+                  <g key={`stone-${r}-${c}`}>
+                    <circle cx={px(c)} cy={py(r)} r={GO_STONE_R}
+                      fill={isBlack ? GO_B_COLOR : GO_W_COLOR}
+                      stroke={isBlack ? "#3a2a10" : "#b0a080"} strokeWidth={0.8} />
+                    <ellipse cx={px(c) - GO_STONE_R * 0.25} cy={py(r) - GO_STONE_R * 0.25}
+                      rx={GO_STONE_R * 0.35} ry={GO_STONE_R * 0.25}
+                      fill={isBlack ? "rgba(255,255,255,0.15)" : "rgba(255,255,255,0.6)"}
+                      style={{ pointerEvents: "none" }} />
+                    {isLast && (
+                      <circle cx={px(c)} cy={py(r)} r={5}
+                        fill={isBlack ? "rgba(255,255,255,0.6)" : "rgba(0,0,0,0.4)"}
+                        style={{ pointerEvents: "none" }} />
+                    )}
+                  </g>
+                );
+              })
+            )}
+            {Array(N).fill(null).map((_, r) =>
+              Array(N).fill(null).map((_, c) => (
+                <rect key={`hit-${r}-${c}`}
+                  x={px(c) - GO_CELL/2} y={py(r) - GO_CELL/2}
+                  width={GO_CELL} height={GO_CELL} fill="transparent"
+                  style={{ cursor: canClick && !gs.board[r][c] ? "pointer" : "default" }}
+                  onMouseEnter={() => canClick && setHover({ r, c })}
+                  onMouseLeave={() => setHover(null)}
+                  onClick={() => handleIntersectionClick(r, c)} />
+              ))
+            )}
+        </BoardSvg>
+      } />
   );
 }
 
@@ -1615,93 +1517,94 @@ function GoGame({ onBack }) {
 // ═══════════════════════════════════════════════════════════════════════════════
 
 const WOPR_C = {
-  hot: "#00ff41", bright: "#00cc33", mid: "#00892a", faint: "#005a1a",
-  dimmer: "#003a10", bg: "#000900", border: "#003c10",
-  red: "#ff3030", amber: "#ffaa00", white: "#e0e0e0",
+  hot: "#00ff41", bright: "#00cc33", mid: "#00a83a", faint: "#00702a",
+  dimmer: "#003a10", bg: "#000900", border: "#00501a",
+  red: "#ff3030", amber: "#ffaa00",
   usaCol: "#00ff41", ussrCol: "#ff66aa",
-  // 8-bit palette accents for launch platforms — distinct from city/country colors.
-  siloCol:   "#ff8c00",   // bright orange, NES-feel
-  siloDim:   "#5a3000",
-  subCol:    "#3aa0ff",   // bright blue
-  subDim:    "#1c4060",
-  bomberCol: "#ffdd00",   // bright gold/yellow — manned aircraft
-  bomberDim: "#5a4a00",
+  // 8-bit palette accents for launch platforms, distinct from the side colors.
+  siloCol:   "#ff8c00",
+  subCol:    "#3aa0ff",
+  bomberCol: "#ffdd00",
 };
+const WOPR_SIDES = {
+  us: { label: "USA",  color: WOPR_C.usaCol,  home: { lat: 39, lon: -97 } },
+  ru: { label: "USSR", color: WOPR_C.ussrCol, home: { lat: 57, lon: 88 } },
+};
+const WOPR_KIND_COLOR = { silo: WOPR_C.siloCol, sub: WOPR_C.subCol, bomber: WOPR_C.bomberCol };
 
-// Distance normalization: typical map distances run 50–450 px between source and target.
+// Great-circle distance, normalized to 0..1 for the odds formulas below.
 // Closer launches give defenders less reaction time → harder to intercept.
 // Farther bomber sorties spend more time over hostile territory → more AAA → lower reach.
-const WOPR_DIST_MIN = 50;
-const WOPR_DIST_MAX = 450;
+const WOPR_KM_MIN = 6500;
+const WOPR_KM_MAX = 13500;
 
-// Country outlines — sourced from mapsicon (CC BY 4.0) and rendered via a transform group.
-// Source paths use a 1024×1024 viewBox with potrace's Y-up convention; we apply a matrix
-// transform to map source units (0..10240) into our display halves with Y-flip.
-// Russia main path (Kola, Black/Caspian, Caucasus, Kamchatka, Far East all included):
-const WOPR_RU_OUTLINE = "M9177 8126 c-10 -15 -29 -25 -54 -29 -53 -9 -80 -31 -87 -71 -4 -19 -13 -48 -21 -63 -8 -15 -15 -31 -15 -35 0 -5 25 -8 56 -8 33 0 53 -4 49 -10 -10 -15 -75 -23 -109 -13 -21 7 -38 6 -51 -1 -45 -24 -165 -104 -235 -157 -41 -31 -86 -62 -100 -69 -14 -7 -47 -37 -73 -66 -27 -30 -57 -54 -68 -54 -12 0 -19 -7 -19 -19 0 -32 -52 -134 -87 -171 -18 -19 -36 -43 -39 -53 -7 -22 22 -57 47 -57 10 0 39 -10 64 -22 35 -17 45 -27 45 -46 0 -15 -5 -22 -12 -19 -7 3 -32 -6 -54 -19 -35 -20 -44 -21 -59 -10 -13 9 -15 15 -7 20 19 11 14 43 -7 49 -25 6 -61 -19 -61 -41 0 -9 7 -26 15 -36 24 -32 18 -74 -13 -104 -16 -15 -37 -40 -48 -56 -10 -16 -27 -40 -37 -55 -12 -19 -16 -36 -11 -63 5 -35 4 -38 -23 -43 -15 -4 -38 -11 -51 -16 -34 -13 -40 -11 -44 13 -5 33 -62 49 -113 31 -83 -29 -110 -55 -145 -145 -18 -46 -42 -93 -53 -105 -21 -24 -47 -31 -47 -13 0 16 -58 12 -92 -6 -65 -33 -107 -37 -77 -7 15 15 3 33 -21 33 -10 0 -47 -19 -82 -43 -35 -24 -100 -60 -146 -82 -45 -21 -87 -44 -93 -52 -6 -7 -22 -13 -34 -13 -13 0 -26 -7 -29 -16 -9 -22 -8 -24 9 -24 21 0 19 -14 -9 -47 -18 -21 -21 -33 -15 -51 7 -19 12 -21 28 -12 25 13 31 13 31 -2 0 -7 11 -26 24 -42 l23 -30 -27 -15 c-101 -59 -137 -87 -152 -123 -14 -32 -21 -38 -47 -38 -16 0 -33 5 -36 10 -8 13 -45 13 -45 0 0 -5 6 -27 14 -47 8 -21 17 -50 20 -65 3 -14 9 -33 12 -42 5 -13 -1 -16 -35 -16 -34 0 -49 7 -85 40 -24 22 -51 40 -61 40 -17 0 -17 11 0 52 5 13 1 19 -18 23 -13 4 -39 26 -57 51 -46 60 -87 73 -142 44 -28 -15 -53 -20 -74 -17 -38 6 -50 0 -64 -37 -8 -23 -7 -32 5 -46 43 -48 -24 -100 -130 -100 -48 0 -54 2 -57 23 -2 13 -9 21 -18 18 -8 -1 -38 -6 -66 -10 -28 -4 -64 -17 -81 -29 -36 -26 -59 -28 -71 -7 -7 14 -11 13 -27 -5 -21 -24 -48 -26 -65 -5 -17 21 -23 19 -43 -14 -22 -38 -21 -44 3 -38 30 8 25 -17 -11 -47 -17 -14 -51 -38 -75 -52 -26 -15 -47 -36 -50 -49 -6 -24 -34 -43 -34 -23 0 18 52 128 61 128 18 0 47 44 59 88 7 26 23 58 35 72 43 47 80 132 79 180 0 37 -9 57 -45 108 -34 49 -48 62 -63 58 -11 -3 -24 1 -30 9 -16 22 -119 -18 -135 -51 -10 -23 -31 -31 -44 -18 -3 4 1 20 9 35 13 26 13 30 -1 35 -8 4 -37 3 -63 -1 l-47 -7 28 29 c15 16 27 32 27 36 0 10 -67 26 -88 21 -31 -9 -72 -86 -72 -136 0 -24 5 -49 12 -56 9 -9 1 -12 -36 -12 -46 0 -48 -1 -42 -25 5 -21 0 -29 -33 -51 -49 -32 -66 -29 -46 9 17 32 7 34 -44 8 -20 -11 -49 -22 -64 -26 -21 -4 -27 -10 -22 -23 4 -14 -6 -23 -48 -40 -29 -12 -56 -22 -60 -22 -4 0 -33 -20 -66 -45 -32 -25 -65 -45 -72 -45 -7 0 -20 -7 -30 -16 -14 -12 -16 -22 -9 -40 5 -13 7 -31 4 -39 -4 -9 2 -25 11 -35 10 -11 16 -21 14 -23 -2 -2 -26 -13 -54 -25 -55 -25 -85 -28 -161 -17 -49 7 -52 6 -60 -16 -4 -13 -8 -35 -9 -49 -1 -14 -6 -41 -10 -61 -6 -31 -3 -41 22 -70 15 -19 38 -48 49 -64 l21 -31 -34 4 c-27 3 -40 13 -58 42 -13 21 -38 48 -55 60 -29 21 -35 22 -73 9 -55 -17 -54 -15 -26 -38 l24 -20 -22 -1 c-13 0 -23 5 -23 11 0 6 -12 9 -27 7 -20 -2 -29 -9 -31 -25 -4 -26 25 -73 44 -73 16 0 54 -57 54 -80 0 -8 -12 2 -26 22 -18 25 -36 38 -59 42 -18 4 -38 13 -45 21 -14 16 -6 68 16 102 21 33 18 142 -4 171 -16 20 -20 21 -30 9 -10 -11 -9 -17 3 -27 17 -14 20 -66 6 -103 -6 -16 -21 -28 -39 -32 -16 -3 -40 -17 -52 -30 -22 -23 -23 -28 -12 -76 17 -73 15 -113 -7 -133 -10 -9 -26 -35 -37 -57 -14 -33 -16 -44 -6 -60 9 -15 10 -25 1 -40 -9 -17 -8 -25 4 -36 12 -13 21 -13 51 -3 31 10 39 9 63 -8 46 -33 60 -55 66 -104 5 -36 3 -47 -9 -52 -23 -9 -24 -8 -24 24 0 16 -8 45 -17 65 -15 32 -21 35 -58 35 -57 0 -78 -24 -83 -100 -4 -50 -7 -59 -26 -64 -16 -4 -27 -19 -37 -53 -12 -39 -22 -50 -59 -70 -25 -13 -47 -28 -48 -33 -5 -15 -39 -12 -72 5 -34 18 -39 35 -11 35 32 0 51 11 51 31 0 10 19 31 44 48 54 37 86 76 86 104 0 11 10 32 23 45 l22 24 -22 18 c-28 23 -29 54 -3 120 11 28 20 62 20 76 0 14 9 42 20 64 22 43 26 100 9 131 -9 17 -3 32 30 89 51 86 53 120 9 152 -18 13 -48 28 -66 35 l-34 11 -38 -61 c-59 -93 -76 -113 -127 -143 -27 -15 -51 -32 -55 -38 -13 -18 -9 -34 9 -38 15 -3 15 -4 0 -19 -9 -9 -19 -30 -23 -45 -4 -16 -18 -40 -32 -53 l-26 -23 35 -29 c27 -22 33 -33 31 -58 -2 -17 5 -44 15 -61 l18 -31 -33 -30 c-32 -29 -35 -29 -48 -12 -7 10 -14 31 -14 47 0 18 -10 41 -26 57 -28 30 -34 38 -77 118 -20 38 -38 57 -65 69 -51 23 -92 57 -92 75 0 9 -5 19 -11 23 -6 3 -9 14 -6 24 3 11 -6 29 -23 45 l-28 27 -21 -21 c-27 -27 -26 -47 5 -92 21 -31 25 -46 22 -95 l-3 -59 -37 -3 c-27 -2 -39 -9 -44 -24 -4 -14 -9 -17 -16 -10 -8 8 -6 19 6 36 25 39 21 56 -13 56 -16 0 -41 -4 -54 -9 -19 -7 -35 -4 -73 15 -36 18 -58 23 -81 19 -18 -3 -41 -1 -52 5 -18 9 -18 12 -5 39 8 16 24 32 37 35 54 15 -13 22 -166 19 -89 -2 -177 -4 -196 -3 -26 0 -43 -8 -67 -31 l-32 -31 -39 18 c-36 18 -38 21 -35 64 4 73 5 74 72 67 l60 -7 0 46 c0 54 -16 87 -64 133 l-36 35 0 -45 c0 -53 -18 -83 -68 -108 -35 -18 -37 -22 -37 -67 0 -44 -3 -50 -35 -71 -19 -12 -41 -27 -48 -33 -9 -8 -12 -4 -12 19 0 17 -10 45 -23 64 -21 32 -24 33 -52 21 -17 -7 -64 -13 -106 -14 l-76 0 -26 -53 c-15 -29 -27 -58 -27 -65 0 -19 -39 8 -46 33 -4 11 -12 27 -19 35 -7 8 -15 32 -18 53 -7 46 -22 67 -48 67 -27 0 -42 -37 -36 -90 6 -53 -2 -74 -29 -68 -57 11 -76 155 -29 224 13 20 27 43 30 52 3 9 20 26 38 37 33 21 47 59 29 77 -7 7 -5 22 4 44 8 18 14 46 14 61 0 15 4 33 8 40 4 6 7 -8 7 -30 1 -29 14 -69 43 -126 23 -46 42 -92 42 -102 0 -28 63 -85 116 -105 45 -17 50 -17 113 -1 73 20 81 27 81 77 0 20 7 45 15 57 14 20 14 28 -5 82 -11 33 -20 78 -20 99 0 22 -7 55 -14 74 -8 19 -12 45 -9 57 4 15 -1 28 -16 42 -11 11 -21 26 -21 35 0 8 -11 19 -24 25 -15 7 -26 23 -30 41 -9 48 -8 51 19 34 24 -16 25 -16 25 9 0 39 -17 64 -38 58 -10 -2 -24 3 -31 11 -8 9 -29 16 -51 16 -20 0 -51 5 -69 11 -42 15 -73 6 -110 -32 -22 -21 -31 -40 -31 -62 0 -18 -5 -49 -11 -69 -9 -36 -12 -38 -49 -38 -48 0 -105 -45 -115 -90 -7 -32 -41 -80 -56 -80 -17 0 -104 -42 -111 -54 -4 -6 -3 -15 2 -20 16 -16 11 -34 -11 -41 -16 -5 -19 -14 -17 -38 3 -31 2 -32 -42 -37 l-45 -5 -17 -69 c-9 -38 -23 -75 -31 -83 -17 -17 -158 -32 -301 -33 -98 0 -99 0 -81 -20 17 -19 17 -21 2 -38 -22 -24 -21 -34 4 -66 12 -15 18 -30 14 -34 -4 -4 -12 1 -19 11 -7 9 -16 17 -20 17 -3 0 -27 10 -51 21 -42 20 -47 20 -64 5 -9 -9 -28 -16 -40 -16 -23 0 -74 -34 -122 -82 -16 -16 -38 -28 -53 -28 -19 0 -29 -7 -37 -27 -27 -66 -35 -80 -70 -123 -30 -37 -35 -51 -31 -79 3 -21 11 -35 23 -38 17 -5 17 -8 5 -32 -14 -26 -13 -27 15 -40 25 -11 29 -18 29 -51 0 -30 -5 -40 -20 -45 -11 -3 -20 -15 -20 -25 0 -10 -10 -20 -23 -24 -23 -5 -47 -42 -47 -71 0 -8 -7 -35 -16 -61 -16 -46 -15 -48 6 -64 15 -12 19 -19 11 -24 -6 -4 -11 -16 -11 -28 0 -14 -5 -18 -16 -14 -9 3 -27 6 -40 6 -13 0 -24 6 -24 13 0 7 -6 22 -14 32 -12 16 -16 17 -30 6 -9 -7 -16 -20 -16 -28 0 -8 -13 -28 -30 -43 -21 -20 -30 -37 -30 -60 0 -30 2 -32 29 -27 24 5 35 0 65 -29 53 -52 57 -79 14 -119 -48 -43 -53 -65 -28 -108 l21 -36 -25 -44 c-26 -44 -26 -44 -6 -62 11 -10 20 -28 20 -40 0 -27 15 -41 53 -50 24 -6 27 -12 27 -50 0 -34 4 -44 20 -48 12 -3 20 -14 20 -25 0 -11 10 -33 23 -49 25 -30 52 -107 43 -122 -3 -5 -21 -12 -40 -15 -38 -7 -52 -20 -61 -57 -4 -15 -23 -37 -46 -52 l-39 -26 -22 30 c-24 32 -53 37 -107 18 -42 -15 -39 -39 9 -69 21 -13 38 -25 37 -26 -7 -7 -135 30 -149 43 -22 20 -53 9 -43 -15 4 -9 9 -33 12 -52 5 -33 5 -34 -12 -18 -16 15 -22 15 -59 2 -22 -8 -46 -22 -53 -31 -11 -14 -16 -12 -44 21 -18 20 -36 36 -39 36 -11 0 -30 -49 -30 -76 0 -21 53 -138 70 -154 11 -10 32 -116 31 -157 -1 -37 2 -44 28 -58 29 -15 59 -66 74 -127 4 -16 14 -28 23 -28 8 0 35 -20 60 -45 34 -35 44 -53 44 -78 0 -18 5 -38 10 -43 8 -8 6 -15 -5 -24 -24 -20 -18 -30 20 -30 27 0 46 -10 87 -47 62 -54 63 -56 43 -73 -22 -18 -19 -44 10 -78 19 -22 27 -46 31 -94 4 -34 14 -75 22 -90 15 -25 20 -27 57 -21 22 3 46 9 54 13 22 12 41 80 41 154 0 58 5 77 31 122 44 77 51 110 34 145 -8 15 -15 32 -15 36 0 5 30 17 66 27 36 11 79 30 95 43 26 23 28 23 38 5 7 -14 18 -17 45 -14 25 3 36 0 36 -8 0 -9 5 -8 18 3 11 10 26 14 41 10 23 -6 24 -4 18 36 -4 34 -2 41 9 37 21 -8 25 7 25 90 0 69 -3 80 -25 103 -23 24 -25 31 -16 60 6 22 6 40 0 52 -16 29 -12 39 23 54 45 20 70 45 86 83 11 27 19 33 37 29 16 -3 28 4 44 25 11 15 28 28 37 28 13 0 15 -9 9 -64 -5 -53 -4 -65 10 -70 27 -10 34 -7 55 29 16 26 28 35 48 35 15 0 31 4 37 10 5 5 41 14 79 21 116 18 118 18 136 -20 9 -19 19 -29 22 -23 12 18 49 0 69 -34 11 -18 27 -36 36 -39 27 -9 62 -96 55 -139 -6 -36 3 -46 24 -25 15 15 33 3 33 -21 0 -30 42 -53 74 -40 49 18 92 13 110 -15 17 -25 44 -32 62 -16 5 5 21 7 37 4 21 -4 25 -8 17 -18 -15 -18 -2 -64 21 -78 11 -7 19 -17 19 -24 0 -21 40 -26 55 -7 12 18 14 17 26 -8 24 -55 105 -50 131 7 15 35 15 36 -14 73 -60 74 -58 92 8 92 28 0 33 4 38 34 7 37 36 70 43 49 2 -7 21 -17 40 -24 32 -10 38 -9 50 6 11 16 9 21 -17 37 -33 19 -36 28 -18 46 9 9 8 12 -4 12 -22 0 -13 32 14 49 18 11 25 10 48 -7 42 -32 111 -41 416 -59 74 -4 104 -1 163 17 66 19 75 20 90 6 9 -8 33 -22 54 -31 45 -19 54 -48 36 -112 -11 -41 -11 -47 6 -59 12 -9 23 -10 36 -4 25 14 25 14 39 -20 10 -24 16 -28 26 -19 10 8 19 7 36 -5 12 -9 31 -16 42 -16 19 0 19 -1 -2 -16 -14 -10 -22 -24 -20 -37 3 -18 11 -21 60 -24 31 -2 60 1 63 7 3 5 16 10 29 10 12 0 26 3 29 6 5 6 103 42 115 44 1 0 -2 -9 -8 -19 -19 -36 -10 -60 37 -108 41 -42 54 -69 115 -228 38 -99 74 -184 79 -190 7 -7 17 -2 29 13 19 23 40 22 40 -2 0 -38 145 -88 164 -57 8 12 54 15 81 5 9 -4 27 -28 41 -55 13 -27 33 -55 44 -61 11 -7 20 -21 20 -30 0 -29 49 -53 106 -53 55 0 77 -12 100 -57 12 -23 21 -28 54 -28 32 0 39 4 42 22 2 19 13 24 66 34 61 10 82 24 82 52 0 11 134 82 157 82 5 0 18 9 27 19 10 10 33 22 52 26 20 3 42 9 50 12 8 3 14 -1 14 -11 0 -13 11 -16 56 -16 48 0 59 -4 76 -25 37 -47 66 -55 194 -51 102 3 122 7 141 24 26 24 31 73 8 92 -23 19 -29 75 -11 102 9 12 16 30 16 40 0 10 4 18 9 18 5 0 14 15 22 33 17 42 16 42 34 27 9 -7 37 -17 63 -22 26 -4 85 -18 132 -31 l85 -24 14 -42 c11 -36 21 -46 57 -62 59 -27 105 -27 141 -1 49 35 84 44 163 44 104 0 171 -11 195 -33 39 -35 73 -40 180 -26 86 12 104 17 127 40 15 15 36 27 47 27 11 0 29 13 40 29 12 16 32 32 46 35 16 4 25 13 25 26 0 11 11 26 23 35 13 8 29 26 35 40 6 13 23 31 37 41 23 15 27 15 50 0 29 -19 76 -21 93 -3 8 7 52 14 110 17 97 5 97 5 100 32 2 16 18 40 38 57 36 32 43 64 20 90 -11 13 -12 32 -4 96 18 162 20 193 8 215 -9 17 -17 20 -39 15 -38 -8 -46 15 -25 71 12 31 25 46 48 55 17 8 49 30 72 51 51 47 80 58 154 58 32 0 62 4 65 10 3 5 23 10 45 10 29 0 48 -8 80 -35 23 -19 46 -35 50 -35 4 0 37 -28 73 -62 35 -35 85 -81 111 -103 25 -22 46 -46 46 -52 0 -7 17 -21 39 -32 36 -19 39 -19 62 -3 13 9 45 24 70 32 42 14 51 14 88 1 33 -12 48 -13 71 -4 17 6 30 8 30 5 0 -4 17 -26 39 -50 33 -36 44 -42 79 -42 31 0 45 5 56 22 9 12 30 27 48 33 26 8 32 15 30 34 -1 13 9 36 24 54 15 18 33 46 40 64 16 36 54 64 54 39 0 -8 12 -24 26 -35 22 -17 25 -26 20 -52 -4 -23 3 -55 28 -118 31 -80 52 -169 47 -198 -1 -7 3 -22 9 -33 9 -16 6 -22 -15 -36 -14 -9 -40 -20 -58 -23 -24 -5 -35 -14 -42 -36 -5 -17 -18 -41 -28 -55 -17 -24 -17 -25 0 -35 43 -24 153 -157 153 -184 0 -12 -10 -40 -22 -61 -18 -31 -20 -42 -11 -51 10 -10 19 -7 43 16 26 25 30 36 32 94 2 54 6 66 21 69 10 2 24 -4 31 -14 11 -15 18 -15 64 -5 61 15 94 57 111 141 7 30 19 66 28 79 12 18 14 36 8 75 -3 28 -6 56 -5 61 1 6 4 95 7 198 4 171 2 194 -17 251 -11 34 -20 78 -20 97 0 89 -13 215 -25 229 -7 8 -16 26 -20 40 -17 53 -77 147 -122 191 -49 46 -87 123 -100 201 l-5 36 67 -26 c48 -19 71 -34 81 -54 8 -16 43 -57 79 -92 35 -35 80 -91 100 -124 22 -37 49 -69 73 -83 20 -13 41 -30 46 -38 5 -9 29 -37 53 -62 24 -25 43 -55 43 -66 0 -22 59 -73 84 -73 20 0 21 30 1 56 -20 27 -18 51 5 57 45 12 3 64 -72 89 -36 12 -98 65 -98 83 0 6 -13 29 -30 51 -58 77 -32 134 65 134 l50 1 -45 18 c-87 35 -198 98 -246 139 -27 23 -56 42 -65 42 -28 0 -92 56 -103 90 -8 24 -25 42 -61 63 -27 16 -71 47 -96 68 -45 37 -68 47 -82 33 -4 -4 14 -26 38 -49 46 -43 56 -65 30 -65 -32 0 -28 -31 8 -68 30 -32 67 -90 67 -107 0 -12 -38 -4 -44 10 -3 8 -17 20 -31 25 -18 7 -25 17 -25 35 0 24 -2 25 -64 25 -36 0 -68 5 -71 10 -11 18 -78 11 -112 -12 -36 -25 -41 -39 -17 -58 35 -30 35 -46 -1 -84 -18 -20 -36 -36 -39 -36 -3 0 -6 13 -6 29 0 27 -33 61 -60 61 -16 0 -11 -38 7 -48 10 -6 14 -16 10 -26 -11 -28 -33 -17 -56 29 -12 25 -25 45 -29 45 -4 0 -20 -14 -35 -30 -44 -47 -97 -52 -97 -11 0 10 10 56 21 102 17 66 22 122 24 261 2 97 8 185 13 194 7 12 5 31 -6 61 -13 34 -14 51 -6 82 6 22 7 46 3 53 -14 22 -10 70 10 113 23 51 126 145 158 145 28 0 42 28 22 42 -8 5 -10 11 -4 14 38 16 77 48 85 69 5 14 16 25 23 25 9 0 14 11 13 30 -1 16 -4 30 -8 30 -5 0 -8 6 -8 13 0 20 110 107 135 107 12 0 28 7 35 15 7 8 17 12 22 9 5 -3 0 -17 -13 -30 -26 -28 -19 -57 13 -52 15 2 24 13 30 36 5 18 15 35 23 39 10 3 15 20 15 48 0 38 3 44 23 47 12 2 21 8 21 13 -1 6 5 19 12 30 8 11 14 25 14 32 0 20 -47 15 -63 -7 -13 -19 -15 -19 -29 -3 -20 24 -48 117 -48 162 0 20 -7 45 -15 55 -8 11 -15 30 -15 42 0 12 -7 27 -15 34 -21 17 -18 70 5 100 11 14 20 37 20 53 0 20 5 27 20 27 16 0 20 7 20 30 0 17 3 30 8 30 4 0 28 -24 54 -52 42 -47 47 -50 48 -29 0 23 1 24 20 6 11 -10 23 -15 26 -12 4 3 -1 50 -10 103 -11 66 -13 101 -6 108 14 14 12 46 -2 41 -7 -2 -32 13 -56 35 -34 30 -42 44 -37 60 9 28 75 97 75 78 0 -9 -7 -21 -15 -28 -26 -21 -18 -54 15 -67 16 -6 38 -25 47 -42 10 -17 26 -31 36 -31 9 0 17 -7 17 -16 0 -9 8 -18 18 -21 17 -4 18 -13 14 -79 -4 -62 -2 -77 12 -87 11 -8 20 -35 25 -70 4 -32 13 -63 19 -69 7 -7 12 -25 12 -42 0 -16 9 -39 19 -50 11 -12 28 -54 39 -93 16 -61 17 -75 6 -84 -8 -7 -11 -21 -8 -35 4 -14 1 -31 -7 -40 -10 -13 -10 -17 2 -25 8 -5 19 -9 26 -9 11 0 36 -58 47 -112 15 -69 171 -195 326 -263 36 -16 80 -41 97 -57 22 -18 50 -30 83 -34 35 -5 64 -17 95 -41 47 -36 102 -60 112 -49 3 3 1 31 -6 61 -7 30 -9 59 -6 65 8 13 -35 87 -69 119 -23 21 -26 33 -26 88 0 43 4 63 13 63 6 1 3 6 -8 13 -82 48 -115 92 -115 151 0 26 6 38 21 46 16 9 19 17 14 38 -10 39 -24 52 -56 52 -16 0 -48 14 -74 32 -53 38 -60 72 -20 106 30 26 25 44 -18 64 -24 11 -36 12 -49 5 -23 -15 -85 15 -98 47 -5 13 -14 27 -20 31 -15 9 -40 -13 -40 -36 0 -22 -28 -25 -53 -6 -26 19 -87 110 -87 129 0 10 -11 24 -23 33 -48 31 -54 90 -13 124 15 12 15 16 2 30 -8 9 -18 36 -22 60 -7 43 -7 44 19 38 14 -4 32 -10 41 -13 21 -8 22 39 1 56 -18 15 -19 32 -4 101 14 65 37 89 87 89 51 0 56 7 27 44 -13 17 -27 45 -31 61 -4 17 -20 55 -35 86 -28 57 -42 127 -59 309 -4 47 -11 96 -14 110 -6 20 -1 32 24 55 35 34 38 55 9 81 -21 19 -62 23 -169 15 -25 -2 -55 0 -67 4 -20 6 -23 4 -23 -20 0 -23 -3 -26 -22 -21 -13 3 -29 6 -35 6 -18 0 -16 25 2 40 8 7 15 19 15 26 0 8 -7 14 -15 14 -11 0 -15 12 -15 46 0 39 -5 51 -32 76 -29 27 -36 29 -80 23 l-48 -7 0 31 c0 29 1 30 29 20 18 -6 42 -7 62 -1 31 8 34 12 34 48 1 60 22 84 71 84 42 0 72 20 59 40 -9 14 32 47 68 55 33 8 49 42 41 85 -7 32 -14 36 -30 20 -7 -7 -22 -2 -48 15 -20 14 -50 25 -66 25 -30 0 -40 13 -20 25 17 10 12 48 -5 41 -11 -4 -15 2 -15 23 0 24 -25 61 -42 61 -3 0 -13 -11 -21 -24z";
-
-// USA main path (lower 48 contiguous; smaller paths for AK/HI islands omitted):
-const WOPR_US_OUTLINE = "M9767 8370 l-55 -50 -25 20 c-25 20 -26 20 -36 2 -26 -48 -43 -197 -36 -309 5 -92 4 -117 -10 -142 -10 -21 -14 -43 -9 -65 9 -49 -3 -76 -40 -91 -37 -16 -52 -31 -57 -59 -5 -24 -97 -65 -358 -160 -101 -37 -195 -74 -208 -83 -32 -21 -71 -89 -93 -164 -11 -34 -33 -79 -50 -100 -16 -21 -30 -40 -30 -43 0 -3 18 -9 40 -12 43 -7 51 -26 28 -64 -10 -16 -9 -23 11 -43 l22 -25 -33 -31 c-18 -18 -75 -53 -125 -77 -73 -36 -105 -46 -151 -48 -43 -2 -74 -11 -120 -36 -37 -19 -59 -37 -55 -44 3 -6 19 -28 35 -48 21 -27 27 -44 23 -59 -11 -33 -204 -228 -265 -267 -30 -20 -86 -65 -125 -102 -70 -67 -186 -143 -238 -156 -18 -4 -34 -1 -45 8 -9 9 -35 18 -56 21 -22 4 -46 13 -54 21 -13 13 -13 18 2 41 11 17 21 60 26 113 10 107 15 120 49 129 55 13 54 50 -4 168 -77 156 -96 165 -162 74 -54 -76 -84 -86 -98 -32 -4 19 0 35 16 56 25 34 49 116 49 168 0 21 -8 47 -20 62 -11 14 -20 38 -20 54 0 28 -3 30 -92 57 -51 15 -106 32 -122 36 -33 11 -60 0 -77 -32 -9 -17 -8 -23 6 -31 17 -9 17 -11 -3 -26 -17 -12 -23 -29 -25 -73 -2 -32 -7 -61 -11 -65 -10 -10 -39 10 -52 35 -10 20 -13 19 -49 -29 l-39 -51 0 -138 c-1 -125 1 -141 20 -167 60 -81 75 -165 50 -283 -23 -107 -61 -178 -110 -203 -35 -18 -41 -19 -65 -6 -47 27 -83 100 -91 187 -4 42 -17 110 -30 150 -19 62 -21 80 -12 115 6 23 13 85 16 137 3 68 12 115 30 166 14 39 26 77 26 84 0 23 -29 -10 -61 -71 -33 -61 -65 -97 -76 -85 -16 15 28 174 74 266 26 52 48 97 50 99 1 2 9 -2 17 -8 10 -8 16 -9 21 -1 9 14 45 13 45 -2 0 -7 10 -1 23 13 12 14 51 48 86 74 70 52 66 51 179 19 19 -5 22 -3 22 21 0 23 3 25 23 19 63 -21 84 -1 33 34 -30 21 -37 22 -78 11 -38 -11 -48 -10 -71 6 -19 12 -27 26 -27 45 l0 28 -81 -31 c-49 -19 -99 -47 -125 -70 -41 -36 -48 -39 -87 -33 -23 3 -79 25 -125 48 -70 36 -86 40 -102 30 -31 -19 -40 -14 -40 20 0 24 10 41 47 77 27 25 42 46 35 49 -32 10 -91 -26 -183 -114 -54 -52 -103 -94 -110 -94 -7 0 -28 -14 -46 -32 -29 -28 -41 -33 -98 -36 l-65 -4 0 31 c0 37 -4 37 -72 11 -50 -19 -128 -27 -128 -14 0 3 23 32 52 63 28 31 66 79 84 106 44 68 77 97 159 138 l70 35 -47 7 c-27 4 -63 4 -82 1 -19 -4 -45 -1 -60 5 -21 10 -33 9 -63 -5 -37 -16 -39 -16 -108 13 -44 19 -74 26 -80 20 -16 -16 -24 -10 -40 27 -11 28 -19 35 -32 30 -10 -4 -49 -11 -88 -16 -59 -7 -73 -6 -88 8 -12 10 -42 18 -83 20 l-65 4 -29 52 c-50 88 -46 85 -63 43 -10 -23 -26 -41 -42 -47 -74 -28 -1122 -43 -1470 -21 -998 62 -1967 243 -2867 534 -76 25 -138 43 -138 40 0 -2 11 -21 25 -41 29 -43 30 -50 9 -73 -15 -17 -15 -22 0 -65 22 -64 20 -83 -9 -110 -17 -16 -25 -34 -25 -57 0 -18 -6 -40 -12 -49 -15 -18 -66 -52 -90 -61 -23 -8 -58 28 -58 59 0 20 6 23 41 26 56 4 74 31 40 59 l-24 20 23 24 c23 24 23 25 4 46 -10 11 -60 40 -110 64 -50 24 -104 55 -121 69 l-31 26 -11 -28 c-9 -21 -9 -50 -2 -113 6 -46 11 -109 11 -140 0 -37 5 -59 13 -62 8 -3 6 -9 -8 -20 -20 -15 -20 -16 -1 -47 18 -32 18 -32 -3 -61 -27 -36 -26 -43 4 -63 35 -23 31 -34 -11 -38 -37 -3 -37 -4 -59 -78 -12 -41 -35 -102 -52 -135 -17 -33 -45 -97 -62 -142 -18 -44 -54 -118 -82 -164 -107 -178 -116 -206 -139 -418 -4 -41 -5 -91 -3 -112 9 -61 -25 -164 -70 -215 -54 -62 -58 -97 -17 -186 l33 -72 -18 -111 c-21 -128 -17 -160 27 -242 28 -52 30 -62 20 -97 -13 -49 -1 -82 33 -98 20 -9 28 -8 44 6 17 16 19 16 25 -6 3 -13 6 -38 6 -57 0 -25 -4 -32 -14 -28 -11 5 -17 -5 -22 -38 -10 -72 1 -107 51 -154 25 -23 45 -45 45 -49 0 -4 -11 -25 -25 -46 l-24 -39 28 -56 c16 -31 32 -75 36 -98 3 -23 19 -60 35 -81 16 -22 40 -69 55 -106 23 -58 25 -74 19 -135 l-6 -70 33 -20 c19 -12 60 -28 92 -37 50 -15 65 -25 119 -86 36 -41 81 -79 109 -93 32 -17 49 -32 51 -47 2 -12 19 -32 38 -45 70 -44 86 -62 119 -128 21 -44 33 -85 34 -116 1 -28 7 -51 15 -53 6 -3 12 -16 12 -30 0 -29 -17 -24 265 -71 149 -25 212 -39 218 -50 11 -20 78 -63 311 -197 105 -61 220 -132 256 -158 36 -26 83 -57 105 -68 52 -25 195 -58 315 -71 177 -19 370 -34 376 -29 3 3 6 30 7 58 l2 53 150 -7 c83 -3 166 -10 186 -15 44 -10 149 -110 164 -155 7 -20 29 -43 67 -68 31 -21 68 -53 83 -72 32 -43 75 -147 75 -184 0 -33 40 -92 93 -139 50 -44 166 -111 205 -119 30 -6 37 -2 100 64 41 44 86 79 114 92 43 19 54 20 115 9 64 -10 71 -15 124 -69 30 -32 100 -127 154 -211 58 -90 120 -175 151 -204 58 -55 75 -90 123 -242 36 -117 44 -125 141 -146 36 -8 79 -22 95 -31 17 -9 46 -16 66 -16 21 0 47 -8 62 -20 26 -21 63 -26 85 -11 11 7 11 9 -2 14 -9 4 -16 18 -16 33 0 15 -12 62 -27 105 -24 73 -25 82 -13 120 13 39 13 42 -10 59 l-24 18 32 30 c36 34 38 39 17 69 -14 20 -14 23 5 36 11 7 27 30 35 51 9 20 20 34 26 30 14 -9 48 24 65 64 10 26 18 32 32 28 33 -11 52 3 46 32 l-5 27 73 1 c46 0 84 6 104 17 74 39 164 169 143 208 -12 24 -6 35 31 54 28 15 29 14 40 -20 6 -19 16 -37 21 -40 5 -4 42 10 81 30 40 19 105 42 143 50 66 13 75 13 135 -5 36 -11 83 -20 105 -20 34 0 44 5 68 35 32 40 48 42 112 15 26 -11 49 -20 51 -20 3 0 -7 22 -23 49 -31 56 -28 66 11 51 34 -13 56 -63 56 -130 0 -37 5 -55 20 -70 25 -25 37 -25 75 0 22 14 39 18 71 13 35 -5 44 -2 58 18 23 33 20 46 -15 78 -23 22 -29 34 -24 50 10 31 33 26 74 -18 20 -21 59 -51 88 -65 29 -14 56 -34 62 -43 9 -17 11 -17 30 1 41 37 23 69 -51 91 -35 10 -44 17 -46 39 -4 34 13 56 44 56 32 0 31 17 -2 32 -20 9 -30 9 -45 0 -33 -21 -59 -15 -59 13 0 28 -12 32 -30 10 -21 -26 -78 -19 -111 14 -16 16 -29 33 -29 38 0 4 19 16 43 26 43 17 44 17 109 -7 l65 -25 58 40 c49 33 65 39 112 39 61 0 109 17 137 49 24 27 30 27 44 -4 10 -23 17 -25 72 -25 l60 0 0 30 c0 28 2 30 40 30 22 0 60 5 85 12 38 10 59 10 130 -5 80 -16 89 -21 142 -72 l56 -54 69 35 c53 27 72 42 80 64 10 29 12 30 77 30 72 0 83 -7 124 -72 10 -16 41 -40 70 -54 63 -32 113 -69 126 -93 6 -10 15 -58 20 -107 21 -172 22 -180 32 -161 13 23 46 21 54 -3 3 -11 1 -35 -6 -53 -10 -29 -9 -38 10 -75 34 -67 56 -84 96 -76 28 5 35 3 35 -9 0 -9 15 -28 34 -42 21 -16 33 -32 29 -41 -3 -8 6 -26 20 -39 13 -14 27 -38 30 -54 4 -19 14 -32 29 -36 12 -4 45 -29 72 -55 28 -26 61 -53 74 -59 17 -9 21 -18 17 -32 -6 -19 -5 -20 17 -7 22 12 28 14 55 17 41 4 62 150 52 366 -3 61 -9 87 -25 110 -12 17 -24 44 -28 60 -4 17 -45 92 -92 168 -46 76 -84 140 -84 143 0 2 9 4 20 4 17 0 9 14 -44 84 -77 101 -133 198 -156 274 -15 47 -20 54 -27 37 -4 -11 -8 -44 -8 -72 0 -29 -2 -53 -5 -53 -9 0 -30 86 -30 119 0 16 7 34 15 41 18 15 19 69 4 124 -13 49 6 194 33 248 10 21 18 51 18 67 0 16 5 33 10 36 6 4 9 19 8 33 -2 16 2 26 8 25 7 -1 20 7 29 17 10 11 22 20 27 20 19 0 106 83 112 106 4 13 11 24 16 24 14 0 60 72 60 94 0 11 9 29 20 41 12 12 37 55 58 96 30 61 46 80 87 106 76 47 105 78 105 109 0 32 41 106 83 151 17 18 52 40 79 49 50 16 85 51 69 67 -6 6 -22 -1 -42 -17 -37 -31 -74 -32 -74 -1 0 14 8 21 28 23 22 3 27 8 27 32 0 23 -6 30 -32 40 -31 11 -32 12 -11 20 12 5 27 18 33 29 12 24 31 26 61 9 18 -11 23 -10 44 15 33 37 49 100 34 129 -11 21 -12 21 -24 -9 -13 -30 -13 -30 -63 -20 -42 9 -54 8 -76 -6 -14 -9 -27 -17 -30 -17 -8 0 -28 101 -22 108 4 3 20 -2 36 -11 29 -17 29 -17 74 16 l44 34 -19 29 c-12 19 -17 38 -14 55 8 36 -26 57 -90 56 -28 0 -61 5 -74 12 -22 12 -23 14 -7 23 10 6 29 8 42 5 24 -4 23 -3 -8 24 l-33 29 23 17 23 16 -52 35 c-42 28 -49 36 -36 43 9 5 26 5 41 -1 41 -15 42 8 2 49 -39 40 -44 51 -22 51 26 0 28 20 3 31 -18 8 -33 33 -56 91 -17 43 -31 89 -31 101 0 27 43 93 70 107 26 14 38 -11 22 -43 -18 -38 -10 -103 17 -130 12 -14 21 -30 17 -35 -3 -5 12 -26 34 -47 21 -21 41 -48 44 -61 5 -19 13 -24 36 -24 35 0 38 -13 14 -64 -16 -33 -12 -79 5 -60 5 5 18 67 30 137 27 162 22 190 -48 240 -38 28 -50 43 -55 72 -4 20 -6 38 -4 40 2 2 26 -2 54 -8 56 -13 83 -31 85 -56 2 -35 89 302 89 345 0 9 -12 14 -35 14 l-35 0 0 49 c0 42 7 60 49 123 67 99 100 128 211 188 112 61 146 91 162 142 13 43 15 44 39 22 16 -14 20 -12 50 26 22 27 36 37 43 30 17 -17 24 -12 65 40 40 50 44 73 14 84 -22 9 -28 -1 -14 -18 18 -22 5 -52 -29 -66 -41 -17 -72 -7 -94 31 -10 17 -34 37 -52 45 -31 13 -34 18 -34 59 0 24 5 47 11 51 8 4 2 12 -15 21 -32 17 -33 38 -6 151 23 95 42 137 71 155 11 6 37 35 58 62 31 41 39 61 43 108 5 67 31 106 49 75 18 -33 14 -37 160 120 37 39 59 71 59 86 0 34 -34 71 -80 90 -25 10 -48 28 -58 47 -10 18 -28 32 -45 36 -33 7 -50 37 -93 162 -32 95 -76 151 -117 151 -17 0 -44 -17 -80 -50z";
-
-// City/silo coordinates derived from lat/lon, scaled to fit the new mapsicon outlines.
-// Russia frame: lon 22..170 → x 10..350, lat 78..41 → y 10..200 (190 tall)
-// USA frame:    lon -125..-67 → x 10..350, lat 49..25 → y 220..400 (180 tall)
+// Cities, bases and silo fields at their real positions.
 const WOPR_RU_CITIES = [
-  { id:"mow", name:"MOSCOW",         pop:12.5, x:46,  y:124, region:"west"    },
-  { id:"spb", name:"ST PETERSBURG",  pop:5.4,  x:29,  y:103, region:"west"    },
-  { id:"nov", name:"NOVOSIBIRSK",    pop:1.6,  x:150, y:128, region:"east"    },
-  { id:"ykt", name:"YEKATERINBURG",  pop:1.5,  x:99,  y:119, region:"central" },
-  { id:"nnv", name:"N NOVGOROD",     pop:1.2,  x:60,  y:121, region:"west"    },
-  { id:"kaz", name:"KAZAN",          pop:1.2,  x:72,  y:124, region:"central" },
-  { id:"che", name:"CHELYABINSK",    pop:1.1,  x:100, y:127, region:"central" },
-  { id:"oms", name:"OMSK",           pop:1.2,  x:128, y:128, region:"east"    },
-  { id:"sam", name:"SAMARA",         pop:1.1,  x:75,  y:138, region:"west"    },
-  { id:"ros", name:"ROSTOV",         pop:1.1,  x:51,  y:168, region:"west"    },
+  { id:"mow", name:"MOSCOW",         pop:12.5, lat:55.8, lon:37.6,  region:"west"    },
+  { id:"spb", name:"ST PETERSBURG",  pop:5.4,  lat:59.9, lon:30.3,  region:"west"    },
+  { id:"nov", name:"NOVOSIBIRSK",    pop:1.6,  lat:55.0, lon:82.9,  region:"east"    },
+  { id:"ykt", name:"YEKATERINBURG",  pop:1.5,  lat:56.8, lon:60.6,  region:"central" },
+  { id:"nnv", name:"N NOVGOROD",     pop:1.2,  lat:56.3, lon:44.0,  region:"west"    },
+  { id:"kaz", name:"KAZAN",          pop:1.2,  lat:55.8, lon:49.1,  region:"central" },
+  { id:"che", name:"CHELYABINSK",    pop:1.1,  lat:55.2, lon:61.4,  region:"central" },
+  { id:"oms", name:"OMSK",           pop:1.2,  lat:55.0, lon:73.4,  region:"east"    },
+  { id:"sam", name:"SAMARA",         pop:1.1,  lat:53.2, lon:50.1,  region:"west"    },
+  { id:"ros", name:"ROSTOV",         pop:1.1,  lat:47.2, lon:39.7,  region:"west"    },
 ];
 
 const WOPR_US_CITIES = [
-  { id:"nyc", name:"NEW YORK",       pop:8.3,  x:309, y:282, region:"east"    },
-  { id:"la",  name:"LOS ANGELES",    pop:4.0,  x:50,  y:332, region:"west"    },
-  { id:"chi", name:"CHICAGO",        pop:2.7,  x:229, y:273, region:"central" },
-  { id:"hou", name:"HOUSTON",        pop:2.3,  x:184, y:364, region:"south"   },
-  { id:"phx", name:"PHOENIX",        pop:1.6,  x:86,  y:336, region:"west"    },
-  { id:"phi", name:"PHILADELPHIA",   pop:1.6,  x:302, y:288, region:"east"    },
-  { id:"sat", name:"SAN ANTONIO",    pop:1.4,  x:165, y:367, region:"south"   },
-  { id:"sdg", name:"SAN DIEGO",      pop:1.4,  x:56,  y:342, region:"west"    },
-  { id:"dal", name:"DALLAS",         pop:1.3,  x:175, y:342, region:"south"   },
-  { id:"det", name:"DETROIT",        pop:0.7,  x:256, y:270, region:"central" },
+  { id:"nyc", name:"NEW YORK",       pop:8.3,  lat:40.7, lon:-74.0,  region:"east"    },
+  { id:"la",  name:"LOS ANGELES",    pop:4.0,  lat:34.1, lon:-118.2, region:"west"    },
+  { id:"chi", name:"CHICAGO",        pop:2.7,  lat:41.9, lon:-87.6,  region:"central" },
+  { id:"hou", name:"HOUSTON",        pop:2.3,  lat:29.8, lon:-95.4,  region:"south"   },
+  { id:"phx", name:"PHOENIX",        pop:1.6,  lat:33.4, lon:-112.1, region:"west"    },
+  { id:"phi", name:"PHILADELPHIA",   pop:1.6,  lat:40.0, lon:-75.2,  region:"east"    },
+  { id:"sat", name:"SAN ANTONIO",    pop:1.4,  lat:29.4, lon:-98.5,  region:"south"   },
+  { id:"sdg", name:"SAN DIEGO",      pop:1.4,  lat:32.7, lon:-117.2, region:"west"    },
+  { id:"dal", name:"DALLAS",         pop:1.3,  lat:32.8, lon:-96.8,  region:"south"   },
+  { id:"det", name:"DETROIT",        pop:0.7,  lat:42.3, lon:-83.0,  region:"central" },
 ];
 
-// Silos spread across both countries to give visual variety and AI better-distributed targets.
 const WOPR_RU_SILOS = [
-  { id:"rs1", name:"KOZELSK",        x:41,  y:133, region:"west"    },
-  { id:"rs2", name:"VYPOLZOVO",      x:35,  y:118, region:"west"    },
-  { id:"rs3", name:"TATISHCHEVO",    x:64,  y:145, region:"west"    },
-  { id:"rs4", name:"DOMBARVSK",      x:96,  y:148, region:"central" },
-  { id:"rs5", name:"KARTALY",        x:99,  y:138, region:"central" },
-  { id:"rs6", name:"ALEYSK",         x:155, y:135, region:"east"    },
-  { id:"rs7", name:"IRKUTSK",        x:200, y:140, region:"east"    },
-  { id:"rs8", name:"KHABAROVSK",     x:262, y:160, region:"east"    },
+  { id:"rs1", name:"KOZELSK",        lat:54.0, lon:35.8,  region:"west"    },
+  { id:"rs2", name:"VYPOLZOVO",      lat:57.9, lon:33.6,  region:"west"    },
+  { id:"rs3", name:"TATISHCHEVO",    lat:51.7, lon:45.6,  region:"west"    },
+  { id:"rs4", name:"DOMBAROVSKY",    lat:50.8, lon:59.5,  region:"central" },
+  { id:"rs5", name:"KARTALY",        lat:53.0, lon:60.7,  region:"central" },
+  { id:"rs6", name:"ALEYSK",         lat:52.5, lon:82.8,  region:"east"    },
+  { id:"rs7", name:"IRKUTSK",        lat:52.3, lon:104.3, region:"east"    },
+  { id:"rs8", name:"KHABAROVSK",     lat:48.5, lon:135.1, region:"east"    },
 ];
 
 const WOPR_US_SILOS = [
-  { id:"ss1", name:"MALMSTROM",      x:91,  y:252, region:"central" },
-  { id:"ss2", name:"FAIRCHILD",      x:74,  y:256, region:"west"    },
-  { id:"ss3", name:"MINOT",          x:149, y:248, region:"central" },
-  { id:"ss4", name:"FE WARREN",      x:128, y:284, region:"west"    },
-  { id:"ss5", name:"WHITEMAN",       x:194, y:298, region:"central" },
-  { id:"ss6", name:"VANDENBERG",     x:54,  y:316, region:"west"    },
-  { id:"ss7", name:"PLATTSBURGH",    x:296, y:255, region:"east"    },
-  { id:"ss8", name:"ROBINS",         x:248, y:328, region:"south"   },
+  { id:"ss1", name:"MALMSTROM",      lat:47.5, lon:-111.2, region:"central" },
+  { id:"ss2", name:"FAIRCHILD",      lat:47.6, lon:-117.7, region:"west"    },
+  { id:"ss3", name:"MINOT",          lat:48.4, lon:-101.4, region:"central" },
+  { id:"ss4", name:"FE WARREN",      lat:41.1, lon:-104.9, region:"west"    },
+  { id:"ss5", name:"WHITEMAN",       lat:38.7, lon:-93.5,  region:"central" },
+  { id:"ss6", name:"VANDENBERG",     lat:34.7, lon:-120.6, region:"west"    },
+  { id:"ss7", name:"PLATTSBURGH",    lat:44.7, lon:-73.5,  region:"east"    },
+  { id:"ss8", name:"ROBINS",         lat:32.6, lon:-83.6,  region:"south"   },
 ];
 
-// Submarines + bombers are placed RANDOMLY at game start (within their respective zones)
-// so per-game distance distributions vary — see wopr_genSubs / wopr_genBombers below.
-// Each sub carries 2 missiles, fires up to 2 per round.
-// Each bomber carries 1 sortie, fires once per game.
-const WOPR_SUB_NAMES = {
-  us: ["PACIFIC SSBN", "ATLANTIC SSBN", "GULF SSBN"],
-  ru: ["NORTHERN FLEET", "PACIFIC FLEET", "BLACK SEA FLT"],
+// Submarines patrol a random spot inside the waters they are named for, and bombers sit at a
+// random inland base, so distances (and therefore odds) differ every game.
+// Each sub carries 2 missiles. Each bomber flies 1 sortie per game.
+const WOPR_SUB_ZONES = {
+  us: [
+    { name: "PACIFIC",  lat: [30, 44], lon: [-133, -127] },
+    { name: "ATLANTIC", lat: [29, 35], lon: [-74, -66] },
+    { name: "GULF",     lat: [25, 28], lon: [-94, -86] },
+  ],
+  ru: [
+    { name: "NORTHERN FLEET", lat: [70, 74],     lon: [36, 50] },
+    { name: "PACIFIC FLEET",  lat: [49, 55],     lon: [145, 151] },
+    { name: "BLACK SEA FLT",  lat: [42.6, 43.8], lon: [31, 37] },
+  ],
+};
+const WOPR_BOMBER_ZONES = {
+  us: { lat: [31, 47], lon: [-120, -80] },
+  ru: { lat: [50, 66], lon: [32, 130] },
 };
 const WOPR_BOMBER_NAMES = {
   us: ["B-52", "B-1", "B-2", "B-21"],
@@ -1741,18 +1644,14 @@ function wopr_findSource(state, side, id) {
 }
 function wopr_totalCasualties(state, side) { return wopr_getSide(state, side).cities.reduce((n, c) => n + c.casualties, 0); }
 function wopr_isDestroyed(state, side) { return wopr_getSide(state, side).cities.every(c => !c.alive); }
-function wopr_distance(a, b) {
-  const dx = a.x - b.x, dy = a.y - b.y;
-  return Math.sqrt(dx * dx + dy * dy);
-}
-function wopr_distNorm(d) {
-  return Math.max(0, Math.min(1, (d - WOPR_DIST_MIN) / (WOPR_DIST_MAX - WOPR_DIST_MIN)));
+function wopr_distNorm(km) {
+  return Math.max(0, Math.min(1, (km - WOPR_KM_MIN) / (WOPR_KM_MAX - WOPR_KM_MIN)));
 }
 // Intercept chance — distance + region. Closer = harder (less warning).
 // Range: ~30% (point-blank, cross-region) to ~95% (cross-continental, same-region).
 function wopr_interceptChance(defenderCity, source, target) {
   if (!source || !target) return 0.6; // safe fallback
-  const dn = wopr_distNorm(wopr_distance(source, target));
+  const dn = wopr_distNorm(greatCircleKm(source, target));
   const sameRegion = defenderCity.region === target.region ? 1 : 0;
   return Math.max(0.30, Math.min(0.95, 0.40 + 0.50 * dn + 0.05 * sameRegion));
 }
@@ -1760,7 +1659,7 @@ function wopr_interceptChance(defenderCity, source, target) {
 // Range: ~30% (cross-continental) to ~85% (point-blank).
 function wopr_bomberReach(source, target) {
   if (!source || !target) return 0.5;
-  const dn = wopr_distNorm(wopr_distance(source, target));
+  const dn = wopr_distNorm(greatCircleKm(source, target));
   return Math.max(0.30, Math.min(0.85, 0.75 - 0.40 * dn));
 }
 // Per-city interceptor count: 1–3, weighted (25/50/25).
@@ -1773,6 +1672,7 @@ function wopr_pickInterceptorCount() {
 function wopr_pickInRange(min, max) {
   return min + Math.floor(Math.random() * (max - min + 1));
 }
+const wopr_uniform = ([lo, hi]) => lo + Math.random() * (hi - lo);
 function wopr_pickRandomN(arr, n) {
   const a = [...arr];
   for (let i = a.length - 1; i > 0; i--) {
@@ -1782,63 +1682,27 @@ function wopr_pickRandomN(arr, n) {
   return a.slice(0, Math.min(n, a.length));
 }
 
-// Region by x coord, used when generating randomly-placed launch platforms.
-function wopr_regionFromX(x) {
-  if (x < 130) return "west";
-  if (x > 230) return "east";
-  return "central";
-}
-
-// Random sub placement — in international waters above USSR or below USA.
-// Distributes x across the map width to avoid clustering.
+// Subs: one per patrol zone, zones drawn at random.
 function wopr_genSubs(side, n) {
-  const yBand = side === "us" ? [407, 418] : [3, 14];
-  // Slice the width into n bands and place one sub per band (shuffled) so they spread.
-  const bandWidth = 320 / Math.max(1, n);
-  const xs = [];
-  for (let i = 0; i < n; i++) {
-    const min = 20 + i * bandWidth;
-    const max = min + bandWidth;
-    xs.push(wopr_pickInRange(Math.round(min), Math.round(max)));
-  }
-  // Shuffle so sub names don't always go left-to-right
-  for (let i = xs.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [xs[i], xs[j]] = [xs[j], xs[i]];
-  }
-  return xs.map((x, i) => ({
-    id: `${side}_sub_${i}`,
-    name: WOPR_SUB_NAMES[side][i] || `SSBN ${i + 1}`,
-    x, y: wopr_pickInRange(yBand[0], yBand[1]),
-    region: wopr_regionFromX(x), kind: "sub",
+  return wopr_pickRandomN(WOPR_SUB_ZONES[side], n).map((zone, i) => ({
+    id: `${side}_sub_${i}`, kind: "sub", name: zone.name,
+    lat: wopr_uniform(zone.lat), lon: wopr_uniform(zone.lon),
   }));
 }
 
-// Random bomber placement — within the country's interior.
-function wopr_genBombers(side, n) {
-  const xRange = [50, 300];
-  const yRange = side === "us" ? [240, 370] : [85, 175];
-  const bandWidth = (xRange[1] - xRange[0]) / Math.max(1, n);
-  const positions = [];
+// Bombers: random inland bases, kept clear of existing sites so markers stay tappable.
+function wopr_genBombers(side, n, occupied) {
+  const zone = WOPR_BOMBER_ZONES[side], placed = [];
   for (let i = 0; i < n; i++) {
-    const min = xRange[0] + i * bandWidth;
-    const max = min + bandWidth;
-    positions.push({
-      x: wopr_pickInRange(Math.round(min), Math.round(max)),
-      y: wopr_pickInRange(yRange[0], yRange[1]),
-    });
+    let spot, clear = 400;                                  // km to the nearest other site
+    do {
+      spot = { lat: wopr_uniform(zone.lat), lon: wopr_uniform(zone.lon) };
+      clear -= 2;                                           // relax, so this always terminates
+    } while (!isOnHomeSoil(side, spot.lat, spot.lon)
+             || [...occupied, ...placed].some(o => greatCircleKm(o, spot) < clear));
+    placed.push({ id: `${side}_bmb_${i}`, kind: "bomber", name: WOPR_BOMBER_NAMES[side][i], ...spot });
   }
-  // Shuffle so bomber names don't always go left-to-right
-  for (let i = positions.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [positions[i], positions[j]] = [positions[j], positions[i]];
-  }
-  return positions.map((p, i) => ({
-    id: `${side}_bmb_${i}`,
-    name: WOPR_BOMBER_NAMES[side][i] || `BOMBER ${i + 1}`,
-    x: p.x, y: p.y,
-    region: wopr_regionFromX(p.x), kind: "bomber",
-  }));
+  return placed;
 }
 function wopr_rand(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
 function wopr_findTarget(state, targetSide, targetId) {
@@ -1868,20 +1732,22 @@ function wopr_initState(usMode = "human", ruMode = "human") {
   const makeSource = s => ({ ...s, kind: s.kind || "silo", alive: true, launched: false });
 
   // Per-side independent rolls — each game has a different operational arsenal.
-  // Bounded by available data positions (8 silos / 2 subs / 3 bombers per side).
+  // Bounded by the data above (8 silo sites / 3 patrol zones / 4 bomber names per side).
   const usCities = WOPR_US_CITIES.map(makeCity);
   const ruCities = WOPR_RU_CITIES.map(makeCity);
   const usSilos = wopr_pickRandomN(WOPR_US_SILOS, wopr_pickInRange(5, 8)).map(makeSource);
   const ruSilos = wopr_pickRandomN(WOPR_RU_SILOS, wopr_pickInRange(5, 8)).map(makeSource);
-  const usSubs  = wopr_genSubs("us",     wopr_pickInRange(1, 3)).map(makeSource);
-  const ruSubs  = wopr_genSubs("ru",     wopr_pickInRange(1, 3)).map(makeSource);
-  const usBmbrs = wopr_genBombers("us",  wopr_pickInRange(2, 4)).map(makeSource);
-  const ruBmbrs = wopr_genBombers("ru",  wopr_pickInRange(2, 4)).map(makeSource);
+  const usSubs  = wopr_genSubs("us", wopr_pickInRange(1, 3)).map(makeSource);
+  const ruSubs  = wopr_genSubs("ru", wopr_pickInRange(1, 3)).map(makeSource);
+  const usBmbrs = wopr_genBombers("us", wopr_pickInRange(2, 4), [...usCities, ...usSilos]).map(makeSource);
+  const ruBmbrs = wopr_genBombers("ru", wopr_pickInRange(2, 4), [...ruCities, ...ruSilos]).map(makeSource);
   const usMaxInterceptors = usCities.reduce((n, c) => n + c.interceptors, 0);
   const ruMaxInterceptors = ruCities.reduce((n, c) => n + c.interceptors, 0);
 
   return {
+    gameId: Math.random(),   // lets the UI notice a fresh arsenal
     phase: "intro",
+    outcome: null,           // { title, quote } once the game ends
     defcon: 3,
     round: 1,
     usMode, ruMode,
@@ -2068,6 +1934,7 @@ function wopr_pickIntercepts(state, side, personality, difficulty, incomingLaunc
 function wopr_resolveRound(state) {
   const s = wopr_deepClone(state);
   const log = [];
+  s.strikes = [];   // what happened to each launch, for the globe to animate
 
   // Step 1: silo strikes are immediate (silos hit before launch)
   const immediateDestroy = (launches, defendSide) => {
@@ -2111,6 +1978,8 @@ function wopr_resolveRound(state) {
     for (let i = 0; i < launches.length; i++) {
       const l = launches[i];
       if (l.targetSide !== defendSide) continue;
+      const strike = { side: wopr_oppSide(defendSide), index: i, launch: l, outcome: "hit" };
+      s.strikes.push(strike);
       if (l.isBomber) {
         // Distance-based AAA: closer targets are easier to reach (less time over hostile territory).
         const attacker = (defendSide === "us") ? "ru" : "us";
@@ -2119,9 +1988,12 @@ function wopr_resolveRound(state) {
         const reach = wopr_bomberReach(src, tgt);
         if (Math.random() > reach) {
           log.push(`▸ BOMBER SHOT DOWN BY AAA [${Math.round(reach*100)}% REACH] — TARGET INTACT`);
+          strike.outcome = "shotdown";
           continue;
         }
       } else if (blocked.has(i)) {
+        // Step 1 already destroyed any targeted silo, so only cities are actually saved here.
+        if (wopr_getSide(s, defendSide).cities.some(c => c.id === l.targetId)) strike.outcome = "intercepted";
         continue;
       }
       const city = wopr_getSide(s, defendSide).cities.find(c => c.id === l.targetId);
@@ -2195,25 +2067,17 @@ function wopr_resolveRound(state) {
   const noSources = wopr_aliveSources(s, "us").length === 0 && wopr_aliveSources(s, "ru").length === 0;
   // Peace via de-escalation: DEFCON has risen to 5 (which only happens after quiet round(s)).
   const deescalated = s.defcon === 5 && totalLaunched === 0;
-  if (usGone || ruGone || noSources) {
+  const losses = (wopr_totalCasualties(s, "us") + wopr_totalCasualties(s, "ru")).toFixed(1);
+  const moral = "THE ONLY WINNING MOVE IS NOT TO PLAY.";
+  if (usGone && ruGone)  s.outcome = { title: "MUTUAL ANNIHILATION", quote: `A STRANGE GAME. ${moral}` };
+  else if (ruGone)       s.outcome = { title: "USA VICTORIOUS", quote: moral };
+  else if (usGone)       s.outcome = { title: "USSR VICTORIOUS", quote: moral };
+  else if (noSources)    s.outcome = { title: "ARSENALS EXPENDED. STALEMATE.", quote: moral };
+  else if (deescalated)  s.outcome = { title: "DEFCON 5. PEACE.", quote: moral };
+
+  if (s.outcome) {
     s.phase = "gameover";
-    if (usGone && ruGone) {
-      s.log.push("", "A STRANGE GAME.", "THE ONLY WINNING MOVE IS NOT TO PLAY.");
-    } else if (ruGone) {
-      s.log.push("", `USA VICTORIOUS. GLOBAL CASUALTIES: ${(wopr_totalCasualties(s,"us")+wopr_totalCasualties(s,"ru")).toFixed(1)}M`);
-    } else if (usGone) {
-      s.log.push("", `USSR VICTORIOUS. GLOBAL CASUALTIES: ${(wopr_totalCasualties(s,"us")+wopr_totalCasualties(s,"ru")).toFixed(1)}M`);
-    } else {
-      s.log.push("", "ALL SILOS EXPENDED. STALEMATE.", "THE ONLY WINNING MOVE IS NOT TO PLAY.");
-    }
-  } else if (deescalated) {
-    s.phase = "gameover";
-    const totalCas = (wopr_totalCasualties(s,"us") + wopr_totalCasualties(s,"ru")).toFixed(1);
-    s.log.push("",
-      "DEFCON 5 — DE-ESCALATION ACHIEVED.",
-      "THE ONLY WINNING MOVE IS NOT TO PLAY.",
-      "STAND DOWN INITIATED.",
-      `▸ TOTAL CASUALTIES: ${totalCas}M`);
+    s.log.push("", s.outcome.title, s.outcome.quote, `▸ TOTAL CASUALTIES: ${losses}M`);
   } else {
     s.phase = "us_launch";
     s.log.push(`▸ ROUND ${s.round} — USA LAUNCH ORDERS`);
@@ -2224,121 +2088,73 @@ function wopr_resolveRound(state) {
 // ── DEFCON bar ────────────────────────────────────────────────────────────────
 function WOPR_DefconBar({ level }) {
   // Real DEFCON semantics: lower number = higher tension. 1 = nuclear war, 5 = peacetime.
-  const tone = level <= 1 ? WOPR_C.red : level === 2 ? WOPR_C.amber : WOPR_C.bright;
+  const tone = level <= 1 ? WOPR_C.red : level === 2 ? WOPR_C.amber : WOPR_C.hot;
   return (
-    <div style={{ display: "flex", gap: 3, alignItems: "center" }}>
-      <span style={{ fontSize: 8, color: WOPR_C.mid, letterSpacing: "0.2em", marginRight: 6 }}>DEFCON</span>
-      {[1,2,3,4,5].map(n => {
-        const lit = n <= (6 - level);
-        return <div key={n} style={{ width: 14, height: 8,
-          background: lit ? tone : WOPR_C.dimmer,
-          opacity: lit ? 1 : 0.5,
-        }} />;
-      })}
-      <span style={{ fontSize: 8, color: tone, letterSpacing: "0.2em", marginLeft: 6 }}>
-        {level}
-      </span>
+    <div role="img" aria-label={`DEFCON ${level}`} style={{ display: "flex", gap: 3, alignItems: "center" }}>
+      <span style={{ fontSize: 10, color: WOPR_C.mid, letterSpacing: "0.12em", marginRight: 3 }}>DEFCON</span>
+      {[1,2,3,4,5].map(n => (
+        <div key={n} style={{ width: 10, height: 10, background: n <= 6 - level ? tone : WOPR_C.dimmer }} />
+      ))}
+      <span style={{ fontSize: 14, fontWeight: "bold", color: tone, marginLeft: 3 }}>{level}</span>
     </div>
+  );
+}
+
+// Small unit glyph for HTML chrome, matching the shapes drawn on the globe.
+function WOPR_Glyph({ kind, color, size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 22 22" aria-hidden="true" style={{ flexShrink: 0 }} fill={color || WOPR_KIND_COLOR[kind]}>
+      {kind === "city"   && <circle cx={11} cy={11} r={6} />}
+      {kind === "silo"   && <polygon points="11,3 19,18 3,18" />}
+      {kind === "sub"    && <polygon points="0,12 4,8 8,8 8,5 14,5 14,8 18,8 22,12 18,16 4,16" />}
+      {kind === "bomber" && <polygon points="11,2 22,18 11,14 0,18" />}
+    </svg>
   );
 }
 
 // ── Field manual / help modal ─────────────────────────────────────────────────
 function WOPR_HelpModal({ onClose }) {
-  const Section = ({ title, children }) => (
+  const section = (title, children) => (
     <div style={{ marginBottom: 14 }}>
-      <div style={{ fontSize: 9, color: WOPR_C.hot, letterSpacing: "0.25em", marginBottom: 6, fontWeight: "bold" }}>
-        {title}
-      </div>
-      <div style={{ fontSize: 10, color: WOPR_C.bright, lineHeight: 1.5 }}>{children}</div>
+      <div style={{ fontSize: 11, color: WOPR_C.hot, letterSpacing: "0.2em", marginBottom: 6, fontWeight: "bold" }}>{title}</div>
+      <div style={{ fontSize: 12, color: WOPR_C.bright, lineHeight: 1.5 }}>{children}</div>
     </div>
   );
-  const IconRow = ({ swatch, label, desc }) => (
-    <div style={{ display: "flex", alignItems: "flex-start", gap: 8, marginBottom: 6 }}>
-      <div style={{ width: 22, display: "flex", justifyContent: "center", alignItems: "center", flexShrink: 0, paddingTop: 2 }}>{swatch}</div>
-      <div style={{ flex: 1, fontSize: 10 }}>
-        <span style={{ color: WOPR_C.hot, fontWeight: "bold" }}>{label}</span>
-        <span style={{ color: WOPR_C.bright }}> — {desc}</span>
-      </div>
+  const unit = (kind, label, desc, color) => (
+    <div style={{ display: "flex", gap: 8, marginBottom: 5 }}>
+      <span style={{ paddingTop: 2 }}><WOPR_Glyph kind={kind} color={color} /></span>
+      <span><strong style={{ color: WOPR_C.hot }}>{label}</strong> {desc}</span>
     </div>
   );
   return (
-    <div onClick={onClose} style={{
-      position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)",
-      zIndex: 200, padding: 16, overflowY: "auto",
-      display: "flex", alignItems: "flex-start", justifyContent: "center",
+    <div onClick={onClose} role="dialog" aria-modal="true" aria-label="Field manual" style={{
+      position: "fixed", inset: 0, background: "rgba(0,0,0,0.85)", zIndex: 200, padding: safePad(16),
+      overflowY: "auto", display: "flex",
     }}>
       <div onClick={e => e.stopPropagation()} style={{
-        marginTop: 24, marginBottom: 24,
-        maxWidth: 360, width: "100%",
-        background: WOPR_C.bg, border: `2px solid ${WOPR_C.bright}`,
-        padding: 16, borderRadius: 4,
-        fontFamily: "'Courier New', monospace",
+        margin: "auto", maxWidth: 480, width: "100%", background: WOPR_C.bg, border: `2px solid ${WOPR_C.bright}`,
+        padding: 18, borderRadius: 4, fontFamily: MONO,
       }}>
-        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
-          <span style={{ color: WOPR_C.hot, fontSize: 12, letterSpacing: "0.25em", fontWeight: "bold" }}>
-            ▸ FIELD MANUAL
-          </span>
-          <button onClick={onClose} style={{
-            background: "transparent", border: `2px solid ${WOPR_C.bright}`,
-            color: WOPR_C.bright, width: 26, height: 26,
-            cursor: "pointer", borderRadius: "50%", fontWeight: "bold",
-            fontFamily: "'Courier New', monospace", fontSize: 12,
-          }} aria-label="Close">✕</button>
-        </div>
-
-        <Section title="UNITS">
-          <IconRow
-            swatch={<svg width={18} height={14}><circle cx={9} cy={7} r={4} fill={WOPR_C.usaCol} /></svg>}
-            label="CITY"
-            desc="10/side, 1–3 interceptors each."
-          />
-          <IconRow
-            swatch={<svg width={18} height={14}><polygon points="9,1 1,12 17,12" fill={WOPR_C.siloCol} /></svg>}
-            label="SILO"
-            desc="5–8/side × 2 missiles. Targetable."
-          />
-          <IconRow
-            swatch={<svg width={22} height={14}><polygon points="2,7 6,3 16,3 20,7 16,11 6,11" fill={WOPR_C.subCol} /><rect x={9} y={1} width={4} height={2} fill={WOPR_C.subCol} /></svg>}
-            label="SSBN"
-            desc="1–3/side × 2 missiles. Untargetable. Random patrol position each game."
-          />
-          <IconRow
-            swatch={<svg width={18} height={14}><polygon points="9,2 17,11 9,8 1,11" fill={WOPR_C.bomberCol} /></svg>}
-            label="BOMBER"
-            desc="2–4/side, 1 sortie. Un-interceptable; reach scales with distance. Random base each game."
-          />
-        </Section>
-
-        <Section title="FLOW">
-          <div>Each round: both sides launch (blind), both assign interceptors, then resolve. Each game's arsenal is randomized — recon early.</div>
-        </Section>
-
-        <Section title="INTERCEPTS">
-          <div>Chance scales with travel distance — closer launches are <span style={{ color: WOPR_C.hot, fontWeight: "bold" }}>harder</span> to intercept (less warning). Range: <span style={{ color: WOPR_C.hot, fontWeight: "bold" }}>30%–95%</span>. Same-region defenders get a small bonus. Stack interceptors per missile to compound. Cap = total − launches × 3.</div>
-          <div style={{ marginTop: 4, color: WOPR_C.amber }}>Bombers skip city interceptors entirely; they roll AAA reach (30%–85%, also distance-based).</div>
-        </Section>
-
-        <Section title="END">
-          <div>• Cities all destroyed → victory.</div>
-          <div>• Both annihilated → mutual.</div>
-          <div>• All sources expended → stalemate.</div>
-          <div>• DEFCON 5 (quiet rounds) → peace.</div>
-        </Section>
-
-        <button onClick={onClose} style={{
-          width: "100%", marginTop: 4,
-          background: "transparent", border: `2px solid ${WOPR_C.hot}`,
-          color: WOPR_C.hot, padding: 8, fontSize: 10,
-          letterSpacing: "0.25em", cursor: "pointer", fontWeight: "bold",
-          fontFamily: "'Courier New', monospace",
-        }}>CLOSE</button>
+        <div style={{ color: WOPR_C.hot, fontSize: 14, letterSpacing: "0.2em", fontWeight: "bold", marginBottom: 14 }}>▸ FIELD MANUAL</div>
+        {section("THE GLOBE", <>Drag to turn it, pinch or scroll to zoom. Missiles take the short way, which is over the pole.</>)}
+        {section("UNITS", <>
+          {unit("city", "CITY", "10 a side, 1–3 interceptors each.", WOPR_C.usaCol)}
+          {unit("silo", "SILO", "5–8 a side, 2 missiles. Can be targeted.")}
+          {unit("sub", "SSBN", "1–3 a side, 2 missiles. Can't be targeted. New patrol position each game.")}
+          {unit("bomber", "BOMBER", "2–4 a side, 1 sortie. New base each game.")}
+        </>)}
+        {section("EACH ROUND", <>Both sides launch without seeing the other's orders, both assign interceptors, then everything flies at once. Holding fire is always an option.</>)}
+        {section("INTERCEPTS", <>The farther a missile travels, the easier it is to stop: 30% to 95% per interceptor, slightly better from the same region. Stack up to three on one missile. Every missile you launch costs you three interceptors that round.
+          <div style={{ marginTop: 4, color: WOPR_C.amber }}>Bombers can't be intercepted. Air defenses may still stop them, more often on long flights.</div></>)}
+        {section("ENDINGS", <>Lose all ten cities and you lose. Run both arsenals dry and it's a stalemate. Quiet rounds raise DEFCON, and DEFCON 5 is peace.</>)}
+        <ActionButton theme={THEMES.wopr} onClick={onClose} style={{ width: "100%" }}>Close</ActionButton>
       </div>
     </div>
   );
 }
 
 // ── Mode selector (intro screen) ──────────────────────────────────────────────
-// Resolves the unified ModeBar/DiffBar/side selection into per-side WOPR modes.
+// Resolves the intro screen's mode/difficulty/side selection into per-side WOPR modes.
 function wopr_resolveModes(uiMode, difficulty, humanSide) {
   if (uiMode === "vs-human") return { usMode: "human", ruMode: "human" };
   if (uiMode === "cpu-cpu")  return { usMode: difficulty, ruMode: difficulty };
@@ -2347,6 +2163,71 @@ function wopr_resolveModes(uiMode, difficulty, humanSide) {
   return { usMode: difficulty, ruMode: "human" };
 }
 
+// ── Phase machine ─────────────────────────────────────────────────────────────
+const WOPR_PHASES = {
+  us_launch:    { side: "us", kind: "launch",    next: "ru_launch",    title: "USA LAUNCH ORDERS" },
+  ru_launch:    { side: "ru", kind: "launch",    next: "us_intercept", title: "USSR LAUNCH ORDERS" },
+  us_intercept: { side: "us", kind: "intercept", next: "ru_intercept", title: "USA INTERCEPTS" },
+  ru_intercept: { side: "ru", kind: "intercept", next: "resolve",      title: "USSR INTERCEPTS" },
+  resolve:      { title: "MISSILES IN FLIGHT" },
+  gameover:     { title: "SIMULATION COMPLETE" },
+  intro:        { title: "" },
+};
+const wopr_plural = (n, word) => `${n} ${word}${n === 1 ? "" : "S"}`;
+const wopr_capacity = src => (src.kind === "bomber" ? 1 : 2);
+const wopr_shotsLeft = (src, launches) =>
+  !src.alive || src.launched ? 0 : wopr_capacity(src) - launches.filter(l => l.siloId === src.id).length;
+const wopr_interceptCap = (state, side) =>
+  Math.max(0, wopr_getSide(state, side).maxInterceptors - state[`${side}Launches`].length * 3);
+
+// Interceptors a city still has free, given the assignments made so far.
+const wopr_freeInterceptors = (city, intercepts) =>
+  city.alive ? city.interceptors - intercepts.filter(ic => ic.cityId === city.id).length : 0;
+
+// Adds one interceptor to a missile, or returns null if the rules don't allow it.
+// Without a chosen city it takes one from the target's own region first (better odds).
+function wopr_assignInterceptor(state, side, intercepts, missileIdx, cityId = null) {
+  const launch = state[`${wopr_oppSide(side)}Launches`][missileIdx];
+  if (!launch || launch.isBomber) return null;
+  if (intercepts.length >= wopr_interceptCap(state, side)) return null;
+  if (intercepts.filter(ic => ic.missileIdx === missileIdx).length >= 3) return null;
+  const target = wopr_findTarget(state, launch.targetSide, launch.targetId);
+  const source = wopr_findSource(state, wopr_oppSide(side), launch.siloId);
+  const free = wopr_aliveCities(state, side).filter(c => wopr_freeInterceptors(c, intercepts) > 0);
+  const city = cityId ? free.find(c => c.id === cityId) : free.find(c => c.region === target?.region) || free[0];
+  if (!city) return null;
+  return [...intercepts, { cityId: city.id, missileIdx, chance: wopr_interceptChance(city, source, target) }];
+}
+
+// Repeat shots from one source at one target get a higher arc so both stay visible.
+const wopr_arcVariant = (launches, i) =>
+  launches.slice(0, i).filter(l => l.siloId === launches[i].siloId && l.targetId === launches[i].targetId).length;
+
+// Turns resolved strikes into the globe's animation script.
+function wopr_scriptStrikes(before, strikes) {
+  return scheduleStrikes(strikes.map(({ side, index, launch, outcome }) => {
+    const def = wopr_oppSide(side);
+    return {
+      from: wopr_findSource(before, side, launch.siloId),
+      to: wopr_findTarget(before, launch.targetSide, launch.targetId),
+      targetId: launch.targetId,
+      kind: launch.isBomber ? "bomber" : "missile",
+      variant: wopr_arcVariant(before[`${side}Launches`], index),
+      color: WOPR_SIDES[side].color,
+      outcome,
+      interceptors: launch.isBomber ? [] : before[`${def}Intercepts`].filter(ic => ic.missileIdx === index)
+        .map(ic => before[def].cities.find(c => c.id === ic.cityId)),
+    };
+  }).filter(x => x.from && x.to).sort(() => Math.random() - 0.5));
+}
+
+// The intro screen's looping exchange: the awrylabs.com WOPR animation, on a globe.
+const WOPR_DEMO = scheduleStrikes([
+  [WOPR_US_SILOS[2], WOPR_RU_CITIES[0], "us"], [WOPR_RU_SILOS[5], WOPR_US_CITIES[1], "ru"],
+  [WOPR_US_SILOS[4], WOPR_RU_CITIES[2], "us"], [WOPR_RU_SILOS[2], WOPR_US_CITIES[0], "ru"],
+].map(([from, to, side]) => ({ from, to, kind: "missile", color: WOPR_SIDES[side].color, outcome: "hit" })));
+const WOPR_NONE = [];
+
 // ── Main component ────────────────────────────────────────────────────────────
 function WOPR({ onBack }) {
   const [state, setState] = useState(() => wopr_initState());
@@ -2354,825 +2235,392 @@ function WOPR({ onBack }) {
   const [uiDifficulty, setUiDifficulty] = useState("hard");
   const [humanSide, setHumanSide] = useState("us");
   const [showHelp, setShowHelp] = useState(false);
+  const [battle, setBattle] = useState(null);                  // { script, next } while missiles fly
+  const [camera, setCamera] = useState({ manual: null, n: 0 }); // which view button was pressed last
+  const { wide, short } = useLayout();
   const logRef = useRef(null);
-  const stateRef = useRef(state);
-  stateRef.current = state;
+  const theme = THEMES.wopr;
+
+  // ── Derived ─────────────────────────────────────────────────────────────────
+  const phase = state.phase;
+  const { side: aSide = null, kind: phaseKind = null, title: phaseTitle } = WOPR_PHASES[phase];
+  const human = !!aSide && state[`${aSide}Mode`] === "human";
+  const launching = human && phaseKind === "launch";
+  const intercepting = human && phaseKind === "intercept";
+  const foe = aSide && wopr_oppSide(aSide);
+  const ownLaunches = aSide ? state[`${aSide}Launches`] : WOPR_NONE;
+  const ownIntercepts = aSide ? state[`${aSide}Intercepts`] : WOPR_NONE;
+  const incoming = phaseKind === "intercept" ? state[`${foe}Launches`] : WOPR_NONE;
+  const selectedSource = launching && state.selectedSilo ? wopr_findSource(state, aSide, state.selectedSilo) : null;
+  const cap = intercepting ? wopr_interceptCap(state, aSide) : 0;
 
   useEffect(() => {
     if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
   }, [state.log]);
 
-  // Resolve auto-advances after a brief delay (to show animation phase)
+  // ── Drivers ─────────────────────────────────────────────────────────────────
+  // Resolve: settle the round first, play it out on the globe, then commit the result.
   useEffect(() => {
-    if (state.phase !== "resolve") return;
-    const t = setTimeout(() => setState(wopr_resolveRound), 1500);
-    return () => clearTimeout(t);
-  }, [state.phase]);
+    if (phase !== "resolve") return;
+    const next = wopr_resolveRound(state);
+    const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const script = next.strikes.length && !calm ? wopr_scriptStrikes(state, next.strikes) : null;
+    setBattle({ script, next });
+    const t = setTimeout(() => setState(next), script ? script.total : 1200);
+    return () => { clearTimeout(t); setBattle(null); };
+  }, [phase]);
 
-  // CPU driver — auto-play CPU phases
+  // CPU driver: plays any phase whose side is a CPU.
   useEffect(() => {
-    const phase = state.phase;
-    if (phase === "intro" || phase === "resolve" || phase === "gameover") return;
-
-    const sideMap = { us_launch: "us", ru_launch: "ru", us_intercept: "us", ru_intercept: "ru" };
-    const activeSide = sideMap[phase];
-    if (!activeSide) return;
-    const mode = activeSide === "us" ? state.usMode : state.ruMode;
-    if (!wopr_modeIsCpu(mode)) return;
-
-    const personality = activeSide === "us" ? state.usPersonality : state.ruPersonality;
-    const isLaunch = phase.endsWith("_launch");
-    const delayMs = (state.usMode !== "human" && state.ruMode !== "human") ? 1300 : 700;
-
-    const t = setTimeout(() => {
-      setState(s => {
-        if (isLaunch) {
-          const launches = wopr_pickLaunches(s, activeSide, personality, mode);
-          const key = activeSide === "us" ? "usLaunches" : "ruLaunches";
-          const msg = launches.length > 0
-            ? `▸ ${activeSide.toUpperCase()} LAUNCHES ${launches.length} MISSILE${launches.length>1?"S":""} [${WOPR_PERSONALITY_LABELS[personality]}]`
-            : `▸ ${activeSide.toUpperCase()} PASSES — AWAITING OPPONENT RESPONSE`;
-          return { ...s, [key]: launches, log: [...s.log, msg], phase: wopr_nextPhase(phase) };
-        } else {
-          const incomingKey = activeSide === "us" ? "ruLaunches" : "usLaunches";
-          const intercepts = wopr_pickIntercepts(s, activeSide, personality, mode, s[incomingKey]);
-          const key = activeSide === "us" ? "usIntercepts" : "ruIntercepts";
-          const msg = intercepts.length > 0
-            ? `▸ ${activeSide.toUpperCase()} ASSIGNS ${intercepts.length} INTERCEPTOR${intercepts.length>1?"S":""}`
-            : `▸ ${activeSide.toUpperCase()} HOLDS INTERCEPTORS`;
-          return { ...s, [key]: intercepts, log: [...s.log, msg], phase: wopr_nextPhase(phase) };
-        }
-      });
-    }, delayMs);
+    if (!aSide || human) return;
+    const mode = state[`${aSide}Mode`], personality = state[`${aSide}Personality`];
+    const spectating = state.usMode !== "human" && state.ruMode !== "human";
+    const t = setTimeout(() => setState(s => {
+      const name = aSide.toUpperCase();
+      if (phaseKind === "launch") {
+        const launches = wopr_pickLaunches(s, aSide, personality, mode);
+        return wopr_advance({ ...s, [`${aSide}Launches`]: launches }, launches.length
+          ? `▸ ${name} LAUNCHES ${wopr_plural(launches.length, "MISSILE")} [${WOPR_PERSONALITY_LABELS[personality]}]`
+          : `▸ ${name} PASSES — AWAITING OPPONENT RESPONSE`);
+      }
+      const intercepts = wopr_pickIntercepts(s, aSide, personality, mode, s[`${foe}Launches`]);
+      return wopr_advance({ ...s, [`${aSide}Intercepts`]: intercepts }, intercepts.length
+        ? `▸ ${name} ASSIGNS ${wopr_plural(intercepts.length, "INTERCEPTOR")}`
+        : `▸ ${name} HOLDS INTERCEPTORS`);
+    }), spectating ? 1300 : 700);
     return () => clearTimeout(t);
-  }, [state.phase, state.usMode, state.ruMode, state.usPersonality, state.ruPersonality]);
+  }, [phase, human]);
 
-  // ── Phase plumbing ──────────────────────────────────────────────────────────
-  function wopr_nextPhase(phase) {
-    if (phase === "us_launch")    return "ru_launch";
-    if (phase === "ru_launch")    return "us_intercept";
-    if (phase === "us_intercept") return "ru_intercept";
-    if (phase === "ru_intercept") return "resolve";
-    return phase;
-  }
-  function activeSide() {
-    if (state.phase === "us_launch" || state.phase === "us_intercept") return "us";
-    if (state.phase === "ru_launch" || state.phase === "ru_intercept") return "ru";
-    return null;
-  }
-  function isLaunchPhase() { return state.phase === "us_launch" || state.phase === "ru_launch"; }
-  function isInterceptPhase() { return state.phase === "us_intercept" || state.phase === "ru_intercept"; }
-  function activeIsHuman() {
-    const side = activeSide();
-    if (!side) return false;
-    return (side === "us" ? state.usMode : state.ruMode) === "human";
+  function wopr_advance(s, msg) {
+    return { ...s, phase: WOPR_PHASES[s.phase].next, selectedSilo: null, selectedInterceptCity: null, log: [...s.log, msg] };
   }
 
   // ── Handlers ────────────────────────────────────────────────────────────────
   function startGame() {
     const { usMode, ruMode } = wopr_resolveModes(uiMode, uiDifficulty, humanSide);
     const fresh = wopr_initState(usMode, ruMode);
-    const usLabel = fresh.usMode === "human" ? "HUMAN" : `CPU ${fresh.usMode.toUpperCase()} [${WOPR_PERSONALITY_LABELS[fresh.usPersonality]}]`;
-    const ruLabel = fresh.ruMode === "human" ? "HUMAN" : `CPU ${fresh.ruMode.toUpperCase()} [${WOPR_PERSONALITY_LABELS[fresh.ruPersonality]}]`;
+    const who = side => fresh[`${side}Mode`] === "human" ? "HUMAN"
+      : `CPU ${fresh[`${side}Mode`].toUpperCase()} [${WOPR_PERSONALITY_LABELS[fresh[`${side}Personality`]]}]`;
+    setCamera(c => ({ manual: null, n: c.n + 1 }));
     setState({
-      ...fresh,
-      phase: "us_launch",
-      log: [...fresh.log, "", "▸ SIMULATION INITIATED",
-            `▸ USA: ${usLabel}`, `▸ USSR: ${ruLabel}`,
-            "", "▸ ROUND 1 — USA LAUNCH ORDERS"],
+      ...fresh, phase: "us_launch",
+      log: [...fresh.log, "", "▸ SIMULATION INITIATED", `▸ USA: ${who("us")}`, `▸ USSR: ${who("ru")}`, "", "▸ ROUND 1 — USA LAUNCH ORDERS"],
     });
   }
-  function restart() { setState(wopr_initState()); }
 
-  function handleSiloClick(side, sourceId) {
-    if (!isLaunchPhase() || side !== activeSide() || !activeIsHuman()) return;
-    const src = wopr_findSource(state, side, sourceId);
-    if (!src?.alive || src.launched) return;
-    const launchKey = side === "us" ? "usLaunches" : "ruLaunches";
-    // Bombers fire 1 per round; silos and subs up to 2.
-    const max = src.kind === "bomber" ? 1 : 2;
-    const fromThisSource = state[launchKey].filter(l => l.siloId === sourceId).length;
-    if (fromThisSource >= max) return;
-    setState(s => ({
-      ...s,
-      selectedSilo: s.selectedSilo === sourceId ? null : sourceId,
-      selectedInterceptCity: null,
-    }));
+  function selectSource(id) {
+    if (!launching) return;
+    const src = wopr_findSource(state, aSide, id);
+    if (!src || wopr_shotsLeft(src, ownLaunches) < 1) return;
+    setCamera(c => ({ ...c, manual: null }));
+    setState(s => ({ ...s, selectedSilo: s.selectedSilo === id ? null : id }));
   }
-  function handleTargetClick(targetSide, targetId) {
-    if (!isLaunchPhase() || !state.selectedSilo || !activeIsHuman()) return;
-    const side = activeSide();
-    const launchKey = side === "us" ? "usLaunches" : "ruLaunches";
+
+  // Queue a shot. The source stays selected until it is empty, then the next loaded one takes
+  // over, so a full salvo is just a run of target taps.
+  function fireAt(targetId) {
+    if (!selectedSource) return;
     setState(s => {
-      const silo = wopr_findSource(s, side, s.selectedSilo);
-      const max = silo?.kind === "bomber" ? 1 : 2;
-      const fromThisSilo = s[launchKey].filter(l => l.siloId === s.selectedSilo).length;
-      if (fromThisSilo >= max) return s;
-      const target = wopr_findTarget(s, targetSide, targetId);
-      const isBomber = silo?.kind === "bomber";
-      return {
-        ...s,
-        [launchKey]: [...s[launchKey], { siloId: s.selectedSilo, targetId, targetSide, isBomber }],
-        selectedSilo: null,
-        log: [...s.log, `▸ ${wopr_label(silo)} → ${wopr_label(target)}`],
-      };
+      const key = `${aSide}Launches`, src = wopr_findSource(s, aSide, s.selectedSilo);
+      if (!src || wopr_shotsLeft(src, s[key]) < 1) return s;
+      const launches = [...s[key], { siloId: src.id, targetId, targetSide: foe, isBomber: src.kind === "bomber" }];
+      const sources = wopr_aliveSources(s, aSide), from = sources.findIndex(x => x.id === src.id);
+      const next = [...sources.slice(from), ...sources.slice(0, from)].find(x => wopr_shotsLeft(x, launches) > 0);
+      return { ...s, [key]: launches, selectedSilo: next?.id || null };
     });
   }
-  function removeLaunch(idx) {
-    const side = activeSide();
-    const launchKey = side === "us" ? "usLaunches" : "ruLaunches";
-    setState(s => {
-      const list = [...s[launchKey]]; list.splice(idx, 1);
-      return { ...s, [launchKey]: list };
-    });
-  }
+  const removeLaunch = idx => setState(s => ({ ...s, [`${aSide}Launches`]: s[`${aSide}Launches`].filter((_, i) => i !== idx) }));
 
-  function handleInterceptCityClick(side, cityId) {
-    if (!isInterceptPhase() || side !== activeSide() || !activeIsHuman()) return;
-    const city = wopr_getSide(state, side).cities.find(c => c.id === cityId);
-    if (!city?.alive || city.interceptors <= 0) return;
-    const interceptKey = side === "us" ? "usIntercepts" : "ruIntercepts";
-    const usedByCity = state[interceptKey].filter(ic => ic.cityId === cityId).length;
-    if (usedByCity >= city.interceptors) return;
-    setState(s => ({
-      ...s,
-      selectedInterceptCity: s.selectedInterceptCity === cityId ? null : cityId,
-      selectedSilo: null,
-    }));
-  }
-  function handleMissileClick(missileIdx) {
-    if (!isInterceptPhase() || !state.selectedInterceptCity || !activeIsHuman()) return;
-    const side = activeSide();
-    const interceptKey = side === "us" ? "usIntercepts" : "ruIntercepts";
-    const incomingKey = side === "us" ? "ruLaunches" : "usLaunches";
+  const setIntercepts = fn => setState(s => {
+    const key = `${aSide}Intercepts`, next = fn(s[key], s);
+    return next ? { ...s, [key]: next, selectedInterceptCity: null } : s;
+  });
+  const addIntercept = idx => setIntercepts((list, s) => wopr_assignInterceptor(s, aSide, list, idx, s.selectedInterceptCity));
+  const dropIntercept = idx => setIntercepts(list => {
+    const at = list.findLastIndex(ic => ic.missileIdx === idx);
+    return at < 0 ? null : list.filter((_, i) => i !== at);
+  });
+  // Baseline plan: biggest cities first, `each` interceptors per missile, until the cap.
+  const autoAssign = each => setIntercepts((_, s) => {
+    const value = l => wopr_findTarget(s, l.targetSide, l.targetId)?.pop || 0.3;
+    const order = incoming.map((l, idx) => ({ idx, v: value(l) })).sort((a, b) => b.v - a.v);
+    let plan = [];
+    for (const { idx } of order) for (let n = 0; n < each; n++) plan = wopr_assignInterceptor(s, aSide, plan, idx) || plan;
+    return plan;
+  });
 
-    const city = wopr_getSide(state, side).cities.find(c => c.id === state.selectedInterceptCity);
-    if (!city?.alive) return;
-
-    // Cap check (uses this side's randomized max-interceptors total)
-    const ownLaunchKey = side === "us" ? "usLaunches" : "ruLaunches";
-    const ownLaunchCount = state[ownLaunchKey].length;
-    const sideMax = wopr_getSide(state, side).maxInterceptors || 20;
-    const cap = Math.max(0, sideMax - ownLaunchCount * 3);
-    if (state[interceptKey].length >= cap) return;
-
-    // Per-city max: city.interceptors total, max 3 stacked per missile
-    const usedByCity = state[interceptKey].filter(ic => ic.cityId === city.id).length;
-    if (usedByCity >= city.interceptors) return;
-    const onMissile = state[interceptKey].filter(ic => ic.missileIdx === missileIdx).length;
-    if (onMissile >= 3) return;
-
-    const launch = state[incomingKey][missileIdx];
-    const target = wopr_findTarget(state, launch.targetSide, launch.targetId);
-    const source = wopr_findSource(state, wopr_oppSide(side), launch.siloId);
-    const chance = wopr_interceptChance(city, source, target);
-
-    setState(s => ({
-      ...s,
-      [interceptKey]: [...s[interceptKey], { cityId: city.id, missileIdx, chance }],
-      selectedInterceptCity: null,
-      log: [...s.log, `▸ ${city.name} → MISSILE ${missileIdx+1} [${Math.round(chance*100)}%]`],
-    }));
-  }
-  function removeIntercept(idx) {
-    const side = activeSide();
-    const interceptKey = side === "us" ? "usIntercepts" : "ruIntercepts";
-    setState(s => { const list = [...s[interceptKey]]; list.splice(idx, 1); return { ...s, [interceptKey]: list }; });
-  }
-
-  // Auto-assign: pre-fills a baseline intercept plan, sorted by target value, using same-region cities first.
-  // User can still add/remove individual assignments before confirming.
-  function handleAutoAssign(perMissile) {
-    const side = activeSide();
-    if (!side || !isInterceptPhase()) return;
-    setState(s => {
-      const incomingKey = side === "us" ? "ruLaunches" : "usLaunches";
-      const ownLaunchKey = side === "us" ? "usLaunches" : "ruLaunches";
-      const interceptKey = side === "us" ? "usIntercepts" : "ruIntercepts";
-      const incoming = s[incomingKey];
-      const sideMax = wopr_getSide(s, side).maxInterceptors || 20;
-      const cap = Math.max(0, sideMax - s[ownLaunchKey].length * 3);
-      const cities = wopr_aliveCities(s, side).map(c => ({ ...c, available: c.interceptors }));
-      const attackerSide = wopr_oppSide(side);
-      const sorted = incoming.map((l, idx) => {
-        const tgt = wopr_findTarget(s, l.targetSide, l.targetId);
-        const src = wopr_findSource(s, attackerSide, l.siloId);
-        return { idx, target: tgt, source: src, value: tgt ? (tgt.pop || 0.3) : 0 };
-      }).sort((a, b) => b.value - a.value);
-
-      const intercepts = [];
-      let used = 0;
-      for (const m of sorted) {
-        for (let n = 0; n < perMissile && used < cap; n++) {
-          const pool = cities.filter(c => c.available > 0);
-          if (pool.length === 0) break;
-          const sameRegion = pool.filter(c => c.region === (m.target?.region || ""));
-          const candidate = sameRegion.length ? sameRegion[0] : pool[0];
-          candidate.available--;
-          const chance = wopr_interceptChance(candidate, m.source, m.target);
-          intercepts.push({ cityId: candidate.id, missileIdx: m.idx, chance });
-          used++;
-        }
-      }
-      return {
-        ...s,
-        [interceptKey]: intercepts,
-        selectedInterceptCity: null,
-        log: [...s.log, `▸ AUTO-ASSIGNED ${intercepts.length} INTERCEPTOR${intercepts.length===1?"":"S"} [×${perMissile}]`],
-      };
-    });
-  }
   function confirmPhase() {
-    const side = activeSide();
-    setState(s => {
-      let msg = "";
-      if (s.phase === "us_launch")    msg = `▸ USA LAUNCHES ${s.usLaunches.length} MISSILE${s.usLaunches.length===1?"":"S"}`;
-      if (s.phase === "ru_launch")    msg = `▸ USSR LAUNCHES ${s.ruLaunches.length} MISSILE${s.ruLaunches.length===1?"":"S"}`;
-      if (s.phase === "us_intercept") msg = `▸ USA ASSIGNS ${s.usIntercepts.length} INTERCEPTOR${s.usIntercepts.length===1?"":"S"}`;
-      if (s.phase === "ru_intercept") msg = `▸ USSR ASSIGNS ${s.ruIntercepts.length} INTERCEPTOR${s.ruIntercepts.length===1?"":"S"}`;
-      return { ...s, phase: wopr_nextPhase(s.phase), log: [...s.log, msg] };
+    setState(s => wopr_advance(s, launching
+      ? (s[`${aSide}Launches`].length ? `▸ ${WOPR_SIDES[aSide].label} LAUNCHES ${wopr_plural(s[`${aSide}Launches`].length, "MISSILE")}` : `▸ ${WOPR_SIDES[aSide].label} HOLDS FIRE`)
+      : `▸ ${WOPR_SIDES[aSide].label} ASSIGNS ${wopr_plural(s[`${aSide}Intercepts`].length, "INTERCEPTOR")}`));
+  }
+
+  function handlePick(hit) {
+    if (hit.type === "missile") { if (intercepting) addIntercept(hit.index); return; }
+    const { id, side } = hit.site;
+    if (launching) { if (side === aSide) selectSource(id); else fireAt(id); }
+    else if (intercepting) setState(s => ({ ...s, selectedInterceptCity: s.selectedInterceptCity === id ? null : id }));
+  }
+
+  // ── Globe inputs ────────────────────────────────────────────────────────────
+  const sites = useMemo(() => {
+    if (phase === "intro") return WOPR_NONE;
+    return ["ru", "us"].flatMap(side => {
+      const own = side === aSide, { cities, silos, subs, bombers } = state[side];
+      return [...cities, ...silos, ...bombers, ...subs].map(x => {
+        const isCity = x.kind === "city", live = x.alive && !x.launched;
+        const loaded = own && launching && !isCity && wopr_shotsLeft(x, ownLaunches) > 0;
+        const targetable = !!selectedSource && !own && live && (isCity || x.kind === "silo");
+        const free = isCity ? (own ? wopr_freeInterceptors(x, ownIntercepts) : x.interceptors) : 0;
+        return {
+          ...x, side, targetable, interceptors: free,
+          pickable: loaded || targetable || (own && intercepting && isCity && free > 0),
+          selected: own && (x.id === state.selectedSilo || x.id === state.selectedInterceptCity),
+          badge: !launching ? 0 : ownLaunches.filter(l => l.siloId === x.id || (!own && l.targetId === x.id)).length,
+        };
+      });
     });
-  }
+  }, [state]);
 
-  // ── Derived data for render ─────────────────────────────────────────────────
-  const phase = state.phase;
-  const aSide = activeSide();
-  const launchKey = aSide === "us" ? "usLaunches" : "ruLaunches";
-  const interceptKey = aSide === "us" ? "usIntercepts" : "ruIntercepts";
-  const incomingKey = aSide === "us" ? "ruLaunches" : "usLaunches";
-  const ownLaunches = aSide ? state[launchKey] : [];
-  const ownIntercepts = aSide ? state[interceptKey] : [];
-  const incomingLaunches = aSide && isInterceptPhase() ? state[incomingKey] : [];
-  const isCpuActive = aSide && !activeIsHuman();
+  const arcs = useMemo(() => {
+    const make = (launches, side, extra) => launches.map((l, i) => ({
+      from: wopr_findSource(state, side, l.siloId), to: wopr_findTarget(state, l.targetSide, l.targetId),
+      kind: l.isBomber ? "bomber" : "missile", variant: wopr_arcVariant(launches, i), index: i,
+      color: WOPR_SIDES[side].color, ...extra?.(l, i),
+    })).filter(a => a.from && a.to);
+    if (launching) return make(ownLaunches, aSide);
+    if (phaseKind === "intercept") return make(incoming, foe, (l, i) => ({
+      inbound: true, muted: l.isBomber || !human, color: human ? WOPR_C.red : WOPR_SIDES[foe].color,
+      guards: ownIntercepts.filter(ic => ic.missileIdx === i).length,
+    }));
+    return WOPR_NONE;
+  }, [state]);
 
-  // ── SVG render helpers ──────────────────────────────────────────────────────
-  const SVG_W = 360;
-  const SVG_H = 420;
+  // Camera: your own country to pick a launcher, the enemy's to pick a target, and the view
+  // over the pole (where both are visible) for everything in flight.
+  const autoLook = phase === "intro" ? "spin"
+    : launching ? (selectedSource ? foe : ownLaunches.length ? "world" : aSide)
+    : phase === "gameover" ? "after" : "world";
+  const look = camera.manual || autoLook;
+  const view = useMemo(() => {
+    const padTop = phase === "intro" ? 0 : 38;
+    if (look === "spin")  return { lat: 48, lon: -40, zoom: 0.86, spin: -7, padTop };
+    if (look === "world") return { lat: 70, lon: -97, zoom: 1.04, sway: 7, padTop };
+    if (look === "after") return { lat: 70, lon: -97, zoom: 1.04, spin: -4, padTop };
+    const s = state[look];
+    return { ...WOPR_SIDES[look].home, fit: [...s.cities, ...s.silos, ...s.subs, ...s.bombers], padTop };
+  }, [look, camera.n, state.gameId, phase === "intro"]);
+  useEffect(() => setCamera(c => (c.manual ? { ...c, manual: null } : c)), [phase]);
 
-  function renderSilo(silo, side) {
-    const isFriendly = side === aSide;
-    const dim = silo.launched || !silo.alive;
-    const fillCol = dim ? WOPR_C.siloDim : WOPR_C.siloCol;
-    const isSelected = state.selectedSilo === silo.id && isFriendly && isLaunchPhase();
-    const queueCount = ownLaunches.filter(l => l.siloId === silo.id).length;
-    // Spent (launched) silos and destroyed silos are no longer useful targets — gate accordingly.
-    const isLaunchTarget = isLaunchPhase() && state.selectedSilo && side !== aSide && silo.alive && !silo.launched;
-    const clickable = isLaunchTarget || (isFriendly && isLaunchPhase() && silo.alive && !silo.launched);
+  // ── Panel pieces ────────────────────────────────────────────────────────────
+  const heading = (text, color = WOPR_C.mid) => (
+    <div style={{ fontSize: 11, color, letterSpacing: "0.12em", fontWeight: "bold", margin: "10px 0 5px" }}>{text}</div>
+  );
+  const chip = ({ key, kind, color, label, extra, active, disabled, onClick }) => (
+    <button key={key} onClick={onClick} disabled={disabled} aria-pressed={active} style={{
+      display: "inline-flex", alignItems: "center", gap: 5, minHeight: 34, padding: "0 8px",
+      background: active ? "rgba(0,255,65,0.18)" : "transparent",
+      border: `1px solid ${active ? WOPR_C.hot : WOPR_C.border}`, borderRadius: 3,
+      color: disabled ? WOPR_C.faint : active ? "#fff" : WOPR_C.bright, opacity: disabled ? 0.55 : 1,
+      fontFamily: MONO, fontSize: 11, fontWeight: "bold", cursor: disabled ? "default" : "pointer",
+    }}>
+      <WOPR_Glyph kind={kind} color={color} size={12} />{label}{extra && <span style={{ color: WOPR_C.mid }}>{extra}</span>}
+    </button>
+  );
+  const smallButton = (label, onClick, { disabled, aria, color = WOPR_C.hot } = {}) => (
+    <button onClick={onClick} disabled={disabled} aria-label={aria} style={{
+      minWidth: 34, height: 34, background: "transparent", border: `1px solid ${disabled ? WOPR_C.dimmer : color}`,
+      color: disabled ? WOPR_C.faint : color, borderRadius: 3, fontFamily: MONO, fontSize: 14, fontWeight: "bold",
+      cursor: disabled ? "default" : "pointer", flexShrink: 0,
+    }}>{label}</button>
+  );
+  const wrap = { display: "flex", flexWrap: "wrap", gap: 5 };
+  const row = { display: "flex", alignItems: "center", gap: 6, fontSize: 11, padding: "3px 0", borderTop: `1px solid ${WOPR_C.dimmer}` };
 
+  function renderIntro() {
     return (
-      <g key={silo.id}
-         onClick={() => {
-           if (isLaunchTarget) handleTargetClick(side, silo.id);
-           else if (isFriendly && isLaunchPhase()) handleSiloClick(side, silo.id);
-         }}
-         style={{ cursor: clickable ? "pointer" : "default" }}>
-        {/* Larger transparent hit-area for easier clicking on phones */}
-        <circle cx={silo.x} cy={silo.y} r={14} fill="transparent" />
-        {/* Targetable ring */}
-        {isLaunchTarget && (
-          <circle cx={silo.x} cy={silo.y} r={11} fill="none" stroke={WOPR_C.red} strokeWidth={1.5} opacity={0.8} />
-        )}
-        {/* Triangle marker — orange (silo accent regardless of side) */}
-        <polygon
-          points={`${silo.x},${silo.y-10} ${silo.x-9},${silo.y+7} ${silo.x+9},${silo.y+7}`}
-          fill={fillCol}
-          opacity={dim ? 0.5 : 1}
-          stroke={isSelected ? WOPR_C.hot : "#000"}
-          strokeWidth={isSelected ? 2 : 0.5}
-        />
-        {/* Crossed out if destroyed */}
-        {!silo.alive && (
-          <>
-            <line x1={silo.x-9} y1={silo.y-9} x2={silo.x+9} y2={silo.y+9} stroke={WOPR_C.red} strokeWidth={1.5} />
-            <line x1={silo.x+9} y1={silo.y-9} x2={silo.x-9} y2={silo.y+9} stroke={WOPR_C.red} strokeWidth={1.5} />
-          </>
-        )}
-        {/* Smoke puff if launched */}
-        {silo.launched && silo.alive && (
-          <circle cx={silo.x} cy={silo.y - 12} r={4} fill="#888" opacity={0.5} />
-        )}
-        {/* Pulse ring if selected */}
-        {isSelected && (
-          <circle cx={silo.x} cy={silo.y} r={13} fill="none" stroke={WOPR_C.hot} strokeWidth={1.5}>
-            <animate attributeName="r" values="13;18;13" dur="1.2s" repeatCount="indefinite" />
-            <animate attributeName="opacity" values="1;0.2;1" dur="1.2s" repeatCount="indefinite" />
-          </circle>
-        )}
-        {/* Queue badge */}
-        {queueCount > 0 && (
-          <text x={silo.x + 10} y={silo.y - 8} fontSize={9} fill={WOPR_C.hot}
-                fontFamily="monospace" fontWeight="bold">{queueCount}</text>
-        )}
-      </g>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8, maxWidth: 440, margin: "0 auto", textAlign: "center" }}>
+        <div style={{ fontSize: "clamp(16px, 5vw, 20px)", color: WOPR_C.hot, letterSpacing: "0.08em", fontWeight: "bold",
+          textShadow: `0 0 10px ${WOPR_C.hot}`, marginTop: 4 }}>GLOBAL THERMONUCLEAR WAR</div>
+        <div style={{ fontSize: 11, color: WOPR_C.mid, letterSpacing: "0.2em", marginBottom: short ? 0 : 8 }}>SHALL WE PLAY A GAME?</div>
+        <SegBar label="Mode" options={MODES} labels={MODE_LABELS} value={uiMode} onChange={setUiMode} theme={theme} />
+        <SegBar label="Difficulty" options={DIFFICULTIES} labels={DIFF_LABELS} value={uiDifficulty} onChange={setUiDifficulty}
+          theme={theme} colorFor={d => DIFF_COLORS[d]} hidden={uiMode === "vs-human"} />
+        <SegBar label="Your side" options={["us", "ru"]} labels={{ us: "Play USA", ru: "Play USSR" }} value={humanSide}
+          onChange={setHumanSide} theme={theme} colorFor={s => WOPR_SIDES[s].color} hidden={uiMode !== "vs-cpu"} />
+      </div>
     );
   }
 
-  function renderBomber(bomber, side) {
-    const isFriendly = side === aSide;
-    const dim = bomber.launched;
-    const fillCol = dim ? WOPR_C.bomberDim : WOPR_C.bomberCol;
-    const isSelected = state.selectedSilo === bomber.id && isFriendly && isLaunchPhase();
-    const queueCount = ownLaunches.filter(l => l.siloId === bomber.id).length;
-    const clickable = isFriendly && isLaunchPhase() && !bomber.launched;
-    return (
-      <g key={bomber.id}
-         onClick={() => { if (clickable) handleSiloClick(side, bomber.id); }}
-         style={{ cursor: clickable ? "pointer" : "default" }}>
-        {/* Hit area */}
-        <circle cx={bomber.x} cy={bomber.y} r={14} fill="transparent" />
-        {/* Bomber silhouette: 4-point arrow / paper-airplane shape, points up */}
-        <polygon
-          points={`${bomber.x},${bomber.y-8} ${bomber.x+8},${bomber.y+5} ${bomber.x},${bomber.y+1} ${bomber.x-8},${bomber.y+5}`}
-          fill={fillCol}
-          opacity={dim ? 0.4 : 1}
-          stroke={isSelected ? WOPR_C.hot : "#000"}
-          strokeWidth={isSelected ? 2 : 0.5}
-        />
-        {/* Crossed-out if spent */}
-        {bomber.launched && (
-          <>
-            <line x1={bomber.x-9} y1={bomber.y-6} x2={bomber.x+9} y2={bomber.y+6}
-                  stroke={WOPR_C.red} strokeWidth={1.5} opacity={0.8} />
-          </>
-        )}
-        {/* Pulse ring if selected */}
-        {isSelected && (
-          <circle cx={bomber.x} cy={bomber.y} r={13} fill="none" stroke={WOPR_C.hot} strokeWidth={1.5}>
-            <animate attributeName="r" values="13;17;13" dur="1.2s" repeatCount="indefinite" />
-            <animate attributeName="opacity" values="1;0.2;1" dur="1.2s" repeatCount="indefinite" />
-          </circle>
-        )}
-        {/* Queue badge */}
-        {queueCount > 0 && (
-          <text x={bomber.x + 10} y={bomber.y - 6} fontSize={9} fill={WOPR_C.hot}
-                fontFamily="monospace" fontWeight="bold">{queueCount}</text>
-        )}
-      </g>
-    );
-  }
-
-  function renderSub(sub, side) {
-    const isFriendly = side === aSide;
-    const dim = sub.launched;
-    const fillCol = dim ? WOPR_C.subDim : WOPR_C.subCol;
-    const isSelected = state.selectedSilo === sub.id && isFriendly && isLaunchPhase();
-    const queueCount = ownLaunches.filter(l => l.siloId === sub.id).length;
-    const clickable = isFriendly && isLaunchPhase() && !sub.launched;
-    return (
-      <g key={sub.id}
-         onClick={() => { if (clickable) handleSiloClick(side, sub.id); }}
-         style={{ cursor: clickable ? "pointer" : "default" }}>
-        {/* Hit area */}
-        <circle cx={sub.x} cy={sub.y} r={16} fill="transparent" />
-        {/* Submarine silhouette: elongated hexagon (hull) */}
-        <polygon
-          points={`${sub.x-14},${sub.y} ${sub.x-9},${sub.y-4} ${sub.x+9},${sub.y-4} ${sub.x+14},${sub.y} ${sub.x+9},${sub.y+4} ${sub.x-9},${sub.y+4}`}
-          fill={fillCol}
-          opacity={dim ? 0.4 : 1}
-          stroke={isSelected ? WOPR_C.hot : "#000"}
-          strokeWidth={isSelected ? 2 : 0.5}
-        />
-        {/* Conning tower */}
-        <rect x={sub.x-3} y={sub.y-7} width={6} height={3}
-              fill={fillCol} opacity={dim ? 0.4 : 1} />
-        {/* Crossed-out if spent */}
-        {sub.launched && (
-          <line x1={sub.x-14} y1={sub.y-4} x2={sub.x+14} y2={sub.y+4}
-                stroke={WOPR_C.red} strokeWidth={1.5} opacity={0.8} />
-        )}
-        {/* Pulse ring if selected */}
-        {isSelected && (
-          <circle cx={sub.x} cy={sub.y} r={16} fill="none" stroke={WOPR_C.hot} strokeWidth={1.5}>
-            <animate attributeName="r" values="16;20;16" dur="1.2s" repeatCount="indefinite" />
-            <animate attributeName="opacity" values="1;0.2;1" dur="1.2s" repeatCount="indefinite" />
-          </circle>
-        )}
-        {/* Queue badge */}
-        {queueCount > 0 && (
-          <text x={sub.x + 16} y={sub.y - 4} fontSize={9} fill={WOPR_C.hot}
-                fontFamily="monospace" fontWeight="bold">{queueCount}</text>
-        )}
-      </g>
-    );
-  }
-
-  function renderCity(city, side) {
-    const isFriendly = side === aSide;
-    const sideCol = side === "us" ? WOPR_C.usaCol : WOPR_C.ussrCol;
-    const isSelectedIntercept = state.selectedInterceptCity === city.id && isFriendly && isInterceptPhase();
-    // Destroyed cities are not useful targets — gate at the flag so all use-sites stay consistent.
-    const isLaunchTarget = isLaunchPhase() && state.selectedSilo && side !== aSide && city.alive;
-
-    return (
-      <g key={city.id}
-         onClick={() => {
-           if (isLaunchTarget) handleTargetClick(side, city.id);
-           else if (isInterceptPhase() && isFriendly && city.alive) handleInterceptCityClick(side, city.id);
-         }}
-         style={{ cursor:
-           isLaunchTarget ||
-           (isInterceptPhase() && isFriendly && city.alive && city.interceptors > 0)
-             ? "pointer" : "default" }}>
-        {/* Larger transparent hit-area for easier clicking on phones */}
-        <circle cx={city.x} cy={city.y} r={14} fill="transparent" />
-        {/* Targetable ring */}
-        {isLaunchTarget && (
-          <circle cx={city.x} cy={city.y} r={10} fill="none" stroke={WOPR_C.red} strokeWidth={1.5} opacity={0.8} />
-        )}
-        <circle cx={city.x} cy={city.y} r={city.alive ? 5 : 4}
-                fill={city.alive ? sideCol : WOPR_C.red}
-                opacity={city.alive ? 1 : 0.6}
-                stroke={isSelectedIntercept ? WOPR_C.hot : "#000"}
-                strokeWidth={isSelectedIntercept ? 2 : 0.5} />
-        {/* Interceptor pips */}
-        {/* Interceptor pips: render up to 3, lit per c.interceptors. Position auto-centers for 1/2/3. */}
-        {city.alive && Array.from({ length: 3 }, (_, i) => {
-          const lit = i < city.interceptors;
-          // Centre the row of 3 pips above the city circle
-          return (
-            <circle key={i} cx={city.x - 5 + i*5} cy={city.y - 9} r={1.6}
-                    fill={lit ? sideCol : "transparent"} />
-          );
+  function renderLaunch() {
+    const sources = [...state[aSide].silos, ...state[aSide].subs, ...state[aSide].bombers].filter(s => s.alive && !s.launched);
+    const targets = [...wopr_aliveCities(state, foe), ...wopr_aliveSilos(state, foe)];
+    const launchers = (
+      <div style={wrap}>
+        {sources.map(s => {
+          const left = wopr_shotsLeft(s, ownLaunches);
+          return chip({ key: s.id, kind: s.kind, label: s.name, extra: "●".repeat(left), active: s.id === state.selectedSilo,
+            disabled: left < 1, onClick: () => selectSource(s.id) });
         })}
-        {/* Casualty count for destroyed cities */}
-        {!city.alive && (
-          <text x={city.x} y={city.y + 11} fontSize={8} fill={WOPR_C.red}
-                fontFamily="monospace" fontWeight="bold" textAnchor="middle">{city.casualties.toFixed(1)}M</text>
-        )}
-        {/* Pulse ring for selected interceptor source */}
-        {isSelectedIntercept && (
-          <circle cx={city.x} cy={city.y} r={9} fill="none" stroke={WOPR_C.hot} strokeWidth={1.5}>
-            <animate attributeName="r" values="9;13;9" dur="1.2s" repeatCount="indefinite" />
-            <animate attributeName="opacity" values="1;0.2;1" dur="1.2s" repeatCount="indefinite" />
-          </circle>
-        )}
-      </g>
+      </div>
     );
+    return <>
+      {heading(selectedSource
+        ? `${wopr_label(selectedSource)}: PICK A TARGET, ${wopr_shotsLeft(selectedSource, ownLaunches)} LEFT`
+        : sources.length ? "PICK A LAUNCHER, ON THE GLOBE OR HERE" : "NOTHING LEFT TO LAUNCH", WOPR_C.hot)}
+      {selectedSource ? <>
+        <div style={wrap}>
+          {targets.map(t => chip({ key: t.id, kind: t.kind, color: t.kind === "city" ? WOPR_SIDES[foe].color : undefined, label: t.name,
+            extra: [t.pop && `${t.pop}M`, ownLaunches.some(l => l.targetId === t.id) && `×${ownLaunches.filter(l => l.targetId === t.id).length}`].filter(Boolean).join(" "),
+            onClick: () => fireAt(t.id) }))}
+        </div>
+        {heading("OR SWITCH LAUNCHER")}
+        {launchers}
+      </> : launchers}
+      {ownLaunches.length > 0 && heading(`ORDERS (${ownLaunches.length}) · LEAVES ${wopr_interceptCap(state, aSide)} INTERCEPTORS THIS ROUND`,
+        wopr_interceptCap(state, aSide) ? WOPR_C.mid : WOPR_C.amber)}
+      {ownLaunches.map((l, i) => {
+        const src = wopr_findSource(state, aSide, l.siloId), tgt = wopr_findTarget(state, l.targetSide, l.targetId);
+        return (
+          <div key={i} style={row}>
+            <WOPR_Glyph kind={src.kind} size={12} />
+            <span style={{ flex: 1 }}>{src.name} → {tgt.name} <span style={{ color: WOPR_C.mid }}>{Math.round(greatCircleKm(src, tgt) / 100) / 10}k km</span></span>
+            {smallButton("✕", () => removeLaunch(i), { aria: `Cancel ${src.name} to ${tgt.name}`, color: WOPR_C.red })}
+          </div>
+        );
+      })}
+    </>;
   }
 
-  function arcVariant(launches, idx) {
-    const cur = launches[idx];
-    return launches.slice(0, idx).filter(x => x.siloId === cur.siloId).length;
+  function renderIntercept() {
+    const city = state[aSide].cities.find(c => c.id === state.selectedInterceptCity);
+    return <>
+      {heading(!incoming.length ? "NO INBOUND MISSILES"
+        : city ? `${city.name} READY: PICK A MISSILE` : !cap ? `${incoming.length} INBOUND · LAUNCHED TOO MANY TO DEFEND`
+        : `${incoming.length} INBOUND · ${ownIntercepts.length}/${cap} INTERCEPTORS USED`, WOPR_C.hot)}
+      {incoming.some(l => !l.isBomber) && (
+        <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
+          {[["AUTO ×1", () => autoAssign(1)], ["AUTO ×2", () => autoAssign(2)], ["CLEAR", () => setIntercepts(() => [])]].map(([label, fn]) => (
+            <ActionButton key={label} theme={theme} color={WOPR_C.subCol} onClick={fn} style={{ flex: 1, minHeight: 36, padding: 0, fontSize: 11, letterSpacing: "0.08em" }}>{label}</ActionButton>
+          ))}
+        </div>
+      )}
+      {incoming.map((l, i) => {
+        const tgt = wopr_findTarget(state, l.targetSide, l.targetId), src = wopr_findSource(state, foe, l.siloId);
+        const guards = ownIntercepts.filter(ic => ic.missileIdx === i);
+        const stop = 1 - guards.reduce((p, ic) => p * (1 - ic.chance), 1);
+        return (
+          <div key={i} style={row}>
+            <span style={{ color: WOPR_C.red, fontWeight: "bold", minWidth: 22 }}>#{i + 1}</span>
+            <span style={{ flex: 1 }}>
+              <strong style={{ color: "#fff" }}>{tgt.name}</strong> {tgt.pop ? `${tgt.pop}M` : "SILO"}
+              <span style={{ display: "block", color: WOPR_C.mid }}>from {src.name}</span>
+            </span>
+            {l.isBomber ? <span style={{ color: WOPR_C.amber }}>BOMBER, NO INTERCEPT</span> : <>
+              <span style={{ color: guards.length ? WOPR_C.hot : WOPR_C.faint, fontWeight: "bold" }}>{Math.round(stop * 100)}%</span>
+              {smallButton("−", () => dropIntercept(i), { disabled: !guards.length, aria: `Remove interceptor from missile ${i + 1}` })}
+              <span style={{ minWidth: 10, textAlign: "center" }}>{guards.length}</span>
+              {smallButton("+", () => addIntercept(i), { disabled: !wopr_assignInterceptor(state, aSide, ownIntercepts, i), aria: `Add interceptor to missile ${i + 1}` })}
+            </>}
+          </div>
+        );
+      })}
+    </>;
   }
 
-  function renderArc(launch, idx, side, opts = {}) {
-    const sourceSilo = wopr_findSource(state, side, launch.siloId);
-    const target = wopr_findTarget(state, launch.targetSide, launch.targetId);
-    if (!sourceSilo || !target) return null;
-    const x1 = sourceSilo.x, y1 = sourceSilo.y;
-    const x2 = target.x, y2 = target.y;
-    // Quadratic bezier with arc bulge perpendicular to the line.
-    // variant 0 → +nx bulge, variant 1 → −nx bulge (same silo, opposite side),
-    // variant 2+ scales the magnitude up a touch.
-    const variant = opts.variant || 0;
-    const sign = variant % 2 === 0 ? 1 : -1;
-    const mag = 1 + Math.floor(variant / 2) * 0.35;
-    const mx = (x1 + x2) / 2;
-    const my = (y1 + y2) / 2;
-    const dx = x2 - x1, dy = y2 - y1;
-    const len = Math.sqrt(dx*dx + dy*dy) || 1;
-    const nx = -dy / len * sign, ny = dx / len * sign;
-    const bulge = Math.min(80, len * 0.4) * mag;
-    const cx = mx + nx * bulge;
-    const cy = my + ny * bulge;
-    const stroke = side === "us" ? WOPR_C.usaCol : WOPR_C.ussrCol;
-    const isInbound = opts.inbound;
-    const interceptCount = opts.interceptCount || 0;
-    const arcStroke = isInbound ? WOPR_C.red : stroke;
-
-    // Midpoint of the quadratic bezier (t=0.5) and split control points via de Casteljau.
-    // Used during intercept phase to render solid-trail + dashed-ahead with a missile in flight.
-    const midX = 0.25 * x1 + 0.5 * cx + 0.25 * x2;
-    const midY = 0.25 * y1 + 0.5 * cy + 0.25 * y2;
-    const c1x = (x1 + cx) / 2, c1y = (y1 + cy) / 2;
-    const c2x = (cx + x2) / 2, c2y = (cy + y2) / 2;
-    const angleDeg = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
-    const inFlight = isInbound && opts.showNumber;
-
+  function renderForces() {
+    const cols = [["city", "CITIES", s => wopr_aliveCities(state, s).length, "cities"], ["silo", "SILOS", s => wopr_aliveSilos(state, s).length, "silos"],
+      ["sub", "SUBS", s => wopr_aliveSubs(state, s).length, "subs"], ["bomber", "BMBRS", s => wopr_aliveBombers(state, s).length, "bombers"]];
+    const cell = { padding: "3px 0", textAlign: "center", fontWeight: "normal" };
     return (
-      <g key={`${side}-${idx}`}>
-        {inFlight ? (
-          <>
-            {/* Trail behind missile — solid */}
-            <path d={`M ${x1} ${y1} Q ${c1x} ${c1y} ${midX} ${midY}`}
-                  stroke={arcStroke} strokeWidth={1.4} fill="none"
-                  opacity={opts.dim ? 0.5 : 0.95} />
-            {/* Path ahead of missile — dashed */}
-            <path d={`M ${midX} ${midY} Q ${c2x} ${c2y} ${x2} ${y2}`}
-                  stroke={arcStroke} strokeWidth={1.2} fill="none"
-                  strokeDasharray="3 2"
-                  opacity={opts.dim ? 0.4 : 0.7} />
-          </>
-        ) : (
-          <path d={`M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`}
-                stroke={arcStroke} strokeWidth={1.2} fill="none"
-                strokeDasharray="3 2"
-                opacity={opts.dim ? 0.4 : 0.85} />
-        )}
-
-        {/* Missile/badge in-flight cluster — at midpoint, oriented along travel direction */}
-        {opts.showNumber && (
-          <g onClick={() => isInbound && handleMissileClick(idx)}
-             style={{ cursor: isInbound && state.selectedInterceptCity ? "pointer" : "default" }}>
-            {inFlight && (
-              <g transform={`translate(${midX}, ${midY}) rotate(${angleDeg})`}>
-                {/* Stylized missile silhouette pointing in direction of travel */}
-                <polygon points="6,0 -2,-3 -1,0 -2,3" fill={arcStroke} stroke="#000" strokeWidth={0.4} />
-                {/* Exhaust tail */}
-                <line x1={-2} y1={0} x2={-6} y2={0} stroke={arcStroke} strokeWidth={1} opacity={0.6} />
-              </g>
-            )}
-            {/* Numbered badge — at control point for outgoing arcs, at midpoint for inbound */}
-            <circle cx={inFlight ? midX : cx} cy={inFlight ? midY - 9 : cy} r={6}
-                    fill={WOPR_C.bg} stroke={arcStroke} strokeWidth={1} />
-            <text x={inFlight ? midX : cx} y={(inFlight ? midY - 9 : cy) + 2}
-                  fontSize={8} fill={arcStroke}
-                  fontFamily="monospace" textAnchor="middle" fontWeight="bold">
-              {idx + 1}
-            </text>
-            {interceptCount > 0 && (
-              <text x={(inFlight ? midX : cx) + 10} y={(inFlight ? midY - 9 : cy) + 2}
-                    fontSize={7} fill={WOPR_C.hot}
-                    fontFamily="monospace" fontWeight="bold">×{interceptCount}</text>
-            )}
-          </g>
-        )}
-      </g>
+      <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 11, marginTop: 12, borderTop: `1px solid ${WOPR_C.border}` }}>
+        <thead><tr style={{ color: WOPR_C.mid, fontSize: 10 }}><th />{cols.map(([k, label]) => <th key={k} style={cell}>{label}</th>)}<th style={cell}>DEAD</th></tr></thead>
+        <tbody>{["us", "ru"].map(s => (
+          <tr key={s}>
+            <th style={{ ...cell, textAlign: "left", fontWeight: "bold", color: WOPR_SIDES[s].color }}>{WOPR_SIDES[s].label}</th>
+            {cols.map(([k, , count, key]) => <td key={k} style={{ ...cell, color: WOPR_KIND_COLOR[k] || WOPR_SIDES[s].color }}>{count(s)}/{state[s][key].length}</td>)}
+            <td style={{ ...cell, color: "#ff6a5a" }}>{wopr_totalCasualties(state, s).toFixed(1)}M</td>
+          </tr>
+        ))}</tbody>
+      </table>
     );
   }
+
+  const primary = phase === "intro" ? ["▶ Initiate Simulation", startGame]
+    : phase === "gameover" ? ["▶ New Simulation", () => setState(wopr_initState())]
+    : launching ? [ownLaunches.length ? `✓ Launch ${ownLaunches.length}` : "Hold Fire", confirmPhase]
+    : intercepting ? ["✓ Confirm Intercepts", confirmPhase]
+    : battle?.script ? ["Skip ▸▸", () => setState(battle.next)] : null;
 
   // ── Render ──────────────────────────────────────────────────────────────────
-  if (state.phase === "intro") {
-    return (
-      <div style={{ minHeight: "100vh", background: WOPR_C.bg, maxWidth: 420, margin: "0 auto",
-        fontFamily: "'Courier New', monospace", color: WOPR_C.bright,
-        padding: 24, display: "flex", flexDirection: "column",
-        alignItems: "center", justifyContent: "center", position: "relative" }}>
-        <BackButton onBack={onBack} />
-      <AwryCredit />
-        <button onClick={() => setShowHelp(true)} style={{
-          position: "absolute", top: 14, right: 14, zIndex: 50,
-          background: "rgba(0,0,0,0.5)", border: `1px solid ${WOPR_C.bright}`,
-          color: WOPR_C.bright, width: 28, height: 28,
-          fontSize: 14, fontWeight: "bold",
-          cursor: "pointer", borderRadius: "50%",
-          fontFamily: "'Courier New', monospace",
-        }} aria-label="Help">?</button>
-        {showHelp && <WOPR_HelpModal onClose={() => setShowHelp(false)} />}
-        <div style={{ fontSize: 11, letterSpacing: "0.4em", color: WOPR_C.mid, textTransform: "uppercase", marginBottom: 6 }}>
-          WOPR
-        </div>
-        <div style={{ fontSize: 16, color: WOPR_C.hot, letterSpacing: "0.12em", marginBottom: 4,
-                      textShadow: `0 0 8px ${WOPR_C.hot}`, textAlign: "center" }}>
-          GLOBAL THERMONUCLEAR WAR
-        </div>
-        <div style={{ fontSize: 9, color: WOPR_C.faint, letterSpacing: "0.3em", marginBottom: 24 }}>
-          SHALL WE PLAY A GAME?
-        </div>
-        <ModeBar mode={uiMode} onChange={setUiMode} />
-        {uiMode !== "vs-human"
-          ? <DiffBar difficulty={uiDifficulty} onChange={setUiDifficulty} />
-          : <div style={{ height: 29, marginBottom: 8 }} />}
-        {uiMode === "vs-cpu" && (
-          <div style={{ display: "flex", gap: 4, marginBottom: 20 }}>
-            <span style={{ fontSize: 8, color: WOPR_C.faint, letterSpacing: "0.2em",
-                           alignSelf: "center", marginRight: 4 }}>YOU PLAY</span>
-            {[["us","USA",WOPR_C.usaCol],["ru","USSR",WOPR_C.ussrCol]].map(([key,lbl,col]) => (
-              <button key={key} onClick={() => setHumanSide(key)} style={{
-                background: humanSide === key ? col : "transparent",
-                border: `2px solid ${humanSide === key ? col : col}`,
-                color: humanSide === key ? WOPR_C.bg : col,
-                fontFamily: "'Courier New', monospace",
-                fontSize: 8, letterSpacing: "0.15em", padding: "3px 10px",
-                cursor: "pointer", borderRadius: 2, fontWeight: humanSide === key ? "bold" : "normal",
-              }}>{lbl}</button>
+  const topBar = <TopBar onBack={onBack} onHelp={() => setShowHelp(true)} theme={theme} />;
+  return (
+    <div style={{
+      height: "100dvh", minHeight: wide ? 0 : 480, background: WOPR_C.bg, color: WOPR_C.bright, fontFamily: MONO,
+      display: "flex", flexDirection: wide ? "row" : "column", overflow: "hidden",
+    }}>
+      {!wide && <div style={{ padding: "max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left))" }}>{topBar}</div>}
+
+      <div style={{ flex: "1 1 0", minWidth: 0, minHeight: 0, position: "relative", overflow: "hidden", userSelect: "none", WebkitUserSelect: "none" }}>
+        <Globe sites={sites} arcs={arcs} view={view} onPick={handlePick}
+          battle={phase === "intro" ? WOPR_DEMO : battle?.script || null} loop={phase === "intro"}
+          label="Globe showing the United States, the Soviet Union and missiles in flight. Every action is also available as a button in the panel." />
+        <div style={{ position: "absolute", inset: 0, pointerEvents: "none",
+          background: "repeating-linear-gradient(0deg, rgba(0,0,0,0.13) 0 1px, transparent 1px 3px)" }} />
+        {phase !== "intro" && <>
+          <div style={{ position: "absolute", top: 0, left: 0, right: 0, pointerEvents: "none", display: "flex", flexWrap: "wrap", gap: "2px 12px",
+            justifyContent: "space-between", alignItems: "center", padding: "8px 12px",
+            paddingTop: wide ? "max(10px, env(safe-area-inset-top))" : 8, paddingLeft: "max(12px, env(safe-area-inset-left))",
+            background: "linear-gradient(rgba(0,9,0,0.85), transparent)" }}>
+            <div aria-live="polite" style={{ fontSize: 13, color: WOPR_C.hot, letterSpacing: "0.08em", fontWeight: "bold", textShadow: `0 0 6px ${WOPR_C.hot}` }}>
+              <span style={{ color: WOPR_C.mid }}>R{state.round} </span>{phaseTitle}
+            </div>
+            <WOPR_DefconBar level={state.defcon} />
+          </div>
+          <div role="group" aria-label="Camera" style={{ position: "absolute", right: 10, bottom: wide ? "max(10px, env(safe-area-inset-bottom))" : 8, display: "flex", gap: 5 }}>
+            {[["us", "USA"], ["world", "GLOBE"], ["ru", "USSR"]].map(([key, label]) => (
+              <button key={key} aria-pressed={look === key} onClick={() => setCamera(c => ({ manual: key, n: c.n + 1 }))} style={{
+                minHeight: 34, padding: "0 9px", background: look === key ? "rgba(0,110,35,0.75)" : "rgba(0,9,0,0.75)",
+                border: `1px solid ${look === key ? WOPR_C.hot : WOPR_C.faint}`, color: key === "world" ? WOPR_C.hot : WOPR_SIDES[key].color,
+                fontFamily: MONO, fontSize: 10, fontWeight: "bold", letterSpacing: "0.08em", borderRadius: 3, cursor: "pointer",
+              }}>{label}</button>
             ))}
           </div>
-        )}
-        <button onClick={startGame} style={{
-          marginTop: uiMode === "vs-cpu" ? 4 : 16, width: "100%", maxWidth: 280,
-          background: "transparent", border: `2px solid ${WOPR_C.hot}`,
-          color: WOPR_C.hot, padding: "10px", fontSize: 10,
-          letterSpacing: "0.3em", cursor: "pointer",
-          fontFamily: "'Courier New', monospace",
-        }}>▶ INITIATE SIMULATION</button>
+        </>}
       </div>
-    );
-  }
 
-  return (
-    <div style={{ minHeight: "100vh", background: WOPR_C.bg, maxWidth: 420, margin: "0 auto",
-      fontFamily: "'Courier New', monospace", color: WOPR_C.bright,
-      padding: 12, position: "relative" }}>
-      <BackButton onBack={onBack} />
-      <AwryCredit />
-      <button onClick={() => setShowHelp(true)} style={{
-        position: "absolute", top: 14, right: 14, zIndex: 50,
-        background: "rgba(0,0,0,0.6)", border: `2px solid ${WOPR_C.bright}`,
-        color: WOPR_C.bright, width: 30, height: 30,
-        fontSize: 14, fontWeight: "bold",
-        cursor: "pointer", borderRadius: "50%",
-        fontFamily: "'Courier New', monospace",
-      }} aria-label="Help">?</button>
+      <div style={{
+        ...(wide ? { width: "clamp(290px, 34vw, 400px)", borderLeft: `1px solid ${WOPR_C.border}` }
+                 : { height: "clamp(250px, 44%, 480px)", borderTop: `1px solid ${WOPR_C.border}` }),
+        flexShrink: 0, display: "flex", flexDirection: "column", gap: 8,
+        padding: wide
+          ? "max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) 12px"
+          : "6px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left))",
+      }}>
+        {wide && topBar}
+        <div style={{ flex: "1 1 0", minHeight: 0, overflowY: "auto", width: "100%", maxWidth: 720, margin: "0 auto" }}>
+          {phase === "intro" ? renderIntro() : <>
+            {phase === "gameover" && (
+              <div style={{ textAlign: "center", padding: "10px 0" }}>
+                <div style={{ fontSize: 16, color: WOPR_C.hot, fontWeight: "bold", letterSpacing: "0.06em", textShadow: `0 0 8px ${WOPR_C.hot}` }}>{state.outcome.title}</div>
+                <div style={{ fontSize: 12, color: WOPR_C.amber, marginTop: 6 }}>{state.outcome.quote}</div>
+              </div>
+            )}
+            {launching && renderLaunch()}
+            {intercepting && renderIntercept()}
+            {aSide && !human && heading(`${WOPR_SIDES[aSide].label} COMMAND IS DECIDING…`)}
+            {renderForces()}
+            <div ref={logRef} style={{ marginTop: 10, height: 120, overflowY: "auto", borderTop: `1px solid ${WOPR_C.border}`, paddingTop: 6 }}>
+              {state.log.map((line, i) => (
+                <div key={i} style={{ fontSize: 10, lineHeight: 1.45, minHeight: 6,
+                  color: /ONLY WINNING MOVE/.test(line) ? WOPR_C.amber : line.startsWith("▸") ? WOPR_C.bright : WOPR_C.mid }}>{line}</div>
+              ))}
+            </div>
+          </>}
+        </div>
+        {primary && <ActionButton theme={theme} solid onClick={primary[1]} style={{ width: "100%", maxWidth: 720, margin: "0 auto", flexShrink: 0 }}>{primary[0]}</ActionButton>}
+      </div>
       {showHelp && <WOPR_HelpModal onClose={() => setShowHelp(false)} />}
-      <div style={{ display: "flex", flexDirection: "column", alignItems: "center", paddingTop: 36 }}>
-        {/* Header */}
-        <div style={{ display: "flex", justifyContent: "space-between", width: "100%", maxWidth: SVG_W,
-                      alignItems: "center", marginBottom: 6 }}>
-          <div style={{ fontSize: 9, color: WOPR_C.mid, letterSpacing: "0.25em" }}>ROUND {state.round}</div>
-          <WOPR_DefconBar level={state.defcon} />
-        </div>
-
-        {/* Phase indicator */}
-        <div style={{ fontSize: 10, color: WOPR_C.hot, letterSpacing: "0.2em", marginBottom: 6,
-                      textShadow: `0 0 4px ${WOPR_C.hot}`, minHeight: 14 }}>
-          {phase === "us_launch"    && "USA LAUNCH ORDERS"}
-          {phase === "ru_launch"    && "USSR LAUNCH ORDERS"}
-          {phase === "us_intercept" && "USA INTERCEPT ASSIGNMENT"}
-          {phase === "ru_intercept" && "USSR INTERCEPT ASSIGNMENT"}
-          {phase === "resolve"      && "RESOLVING…"}
-          {phase === "gameover"     && "SIMULATION COMPLETE"}
-        </div>
-        {isCpuActive && phase !== "resolve" && phase !== "gameover" && (
-          <div style={{ fontSize: 8, color: WOPR_C.faint, letterSpacing: "0.2em", marginBottom: 4 }}>
-            CPU EXECUTING…
-          </div>
-        )}
-
-        {/* Map */}
-        <svg width={SVG_W} height={SVG_H}
-             style={{ background: WOPR_C.bg, border: `1px solid ${WOPR_C.border}` }}>
-          {/* Country outlines — mapsicon paths in source coords 0..10240, scaled into our halves with Y-flip */}
-          <g transform="matrix(0.0332, 0, 0, -0.01856, 10, 200)">
-            <path d={WOPR_RU_OUTLINE} fill="#001a05" stroke={WOPR_C.border} strokeWidth={28}
-                  vectorEffect="non-scaling-stroke" />
-          </g>
-          <g transform="matrix(0.0332, 0, 0, -0.01758, 10, 400)">
-            <path d={WOPR_US_OUTLINE} fill="#001a05" stroke={WOPR_C.border} strokeWidth={28}
-                  vectorEffect="non-scaling-stroke" />
-          </g>
-          {/* Country shapes are self-evident; labels removed for cleaner mobile view */}
-
-          {/* Cities + silos + subs + bombers */}
-          {state.ru.cities.map(c => renderCity(c, "ru"))}
-          {state.us.cities.map(c => renderCity(c, "us"))}
-          {state.ru.silos.map(s => renderSilo(s, "ru"))}
-          {state.us.silos.map(s => renderSilo(s, "us"))}
-          {state.ru.bombers.map(b => renderBomber(b, "ru"))}
-          {state.us.bombers.map(b => renderBomber(b, "us"))}
-          {state.ru.subs.map(s => renderSub(s, "ru"))}
-          {state.us.subs.map(s => renderSub(s, "us"))}
-
-          {/* Outgoing arcs visible to active side during own launch phase, plus full reveal at resolve */}
-          {(phase === "us_launch" || phase === "resolve") && state.usLaunches.map((l, i) =>
-            renderArc(l, i, "us", { showNumber: false, variant: arcVariant(state.usLaunches, i),
-              dim: phase === "us_launch" ? false : false }))}
-          {(phase === "ru_launch" || phase === "resolve") && state.ruLaunches.map((l, i) =>
-            renderArc(l, i, "ru", { showNumber: false, variant: arcVariant(state.ruLaunches, i) }))}
-
-          {/* During intercept phase, show incoming as red arcs with numbered badges */}
-          {isInterceptPhase() && incomingLaunches.map((l, i) => {
-            const interceptCount = ownIntercepts.filter(ic => ic.missileIdx === i).length;
-            return renderArc(l, i, wopr_oppSide(aSide),
-              { inbound: true, showNumber: true, interceptCount,
-                variant: arcVariant(incomingLaunches, i) });
-          })}
-        </svg>
-
-        {/* Side panels — launch queue or intercept queue */}
-        <div style={{ width: "100%", maxWidth: SVG_W, marginTop: 8 }}>
-          {phase === "gameover" ? (
-            <div style={{ textAlign: "center" }}>
-              <button onClick={restart} style={{
-                background: "transparent", border: `2px solid ${WOPR_C.hot}`,
-                color: WOPR_C.hot, padding: "8px 16px", fontSize: 9,
-                letterSpacing: "0.3em", cursor: "pointer",
-                fontFamily: "'Courier New', monospace",
-              }}>▶ NEW SIMULATION</button>
-            </div>
-          ) : (
-            <>
-              {/* Launch queue */}
-              {isLaunchPhase() && (
-                <div style={{ marginBottom: 6 }}>
-                  <div style={{ fontSize: 7, color: WOPR_C.mid, letterSpacing: "0.2em", marginBottom: 3 }}>
-                    {aSide?.toUpperCase()} LAUNCH QUEUE ({ownLaunches.length}/10):
-                  </div>
-                  {ownLaunches.length === 0 ? (
-                    <div style={{ fontSize: 8, color: WOPR_C.faint }}>— NONE —</div>
-                  ) : ownLaunches.map((l, i) => {
-                    const silo = wopr_findSource(state, aSide, l.siloId);
-                    const tgt = wopr_findTarget(state, l.targetSide, l.targetId);
-                    return (
-                      <div key={i} style={{ display: "flex", alignItems: "center", gap: 6,
-                            fontSize: 8, color: WOPR_C.hot, marginBottom: 2 }}>
-                        <span>▸ {wopr_label(silo)} → {wopr_label(tgt)}</span>
-                        {activeIsHuman() && (
-                          <button onClick={() => removeLaunch(i)} style={{
-                            fontSize: 7, color: WOPR_C.red, background: "transparent",
-                            border: `1px solid ${WOPR_C.red}66`, cursor: "pointer",
-                            padding: "0 4px", fontFamily: "monospace",
-                          }}>✕</button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Intercept queue */}
-              {isInterceptPhase() && (
-                <div style={{ marginBottom: 6 }}>
-                  <div style={{ fontSize: 7, color: WOPR_C.mid, letterSpacing: "0.2em", marginBottom: 3 }}>
-                    {aSide?.toUpperCase()} INTERCEPTS ({ownIntercepts.length}/{Math.max(0, (wopr_getSide(state, aSide).maxInterceptors || 20) - state[launchKey].length*3)} cap):
-                  </div>
-                  {ownIntercepts.length === 0 ? (
-                    <div style={{ fontSize: 8, color: WOPR_C.faint }}>— NONE —</div>
-                  ) : ownIntercepts.map((ic, i) => {
-                    const city = wopr_getSide(state, aSide).cities.find(c => c.id === ic.cityId);
-                    const inboundLaunch = incomingLaunches[ic.missileIdx];
-                    const inboundTgt = inboundLaunch ? wopr_findTarget(state, inboundLaunch.targetSide, inboundLaunch.targetId) : null;
-                    return (
-                      <div key={i} style={{ display: "flex", alignItems: "center", gap: 6,
-                            fontSize: 8, color: WOPR_C.bright, marginBottom: 2 }}>
-                        <span>▸ {city?.name} → #{ic.missileIdx+1} aimed at {wopr_label(inboundTgt)} [{Math.round(ic.chance*100)}%]</span>
-                        {activeIsHuman() && (
-                          <button onClick={() => removeIntercept(i)} style={{
-                            fontSize: 7, color: WOPR_C.red, background: "transparent",
-                            border: `1px solid ${WOPR_C.red}66`, cursor: "pointer",
-                            padding: "0 4px", fontFamily: "monospace",
-                          }}>✕</button>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Confirm button (human only) */}
-              {/* Auto-assign — fills a baseline intercept plan; user can still tweak before confirm */}
-              {activeIsHuman() && isInterceptPhase() && incomingLaunches.length > 0 && (
-                <div style={{ display: "flex", gap: 6, marginBottom: 6 }}>
-                  <button onClick={() => handleAutoAssign(1)} style={{
-                    flex: 1, background: "transparent",
-                    border: `2px solid ${WOPR_C.subCol}`, color: WOPR_C.subCol,
-                    padding: 7, fontSize: 9, letterSpacing: "0.2em",
-                    cursor: "pointer", fontFamily: "'Courier New', monospace", fontWeight: "bold",
-                  }}>AUTO ×1</button>
-                  <button onClick={() => handleAutoAssign(2)} style={{
-                    flex: 1, background: "transparent",
-                    border: `2px solid ${WOPR_C.subCol}`, color: WOPR_C.subCol,
-                    padding: 7, fontSize: 9, letterSpacing: "0.2em",
-                    cursor: "pointer", fontFamily: "'Courier New', monospace", fontWeight: "bold",
-                  }}>AUTO ×2</button>
-                </div>
-              )}
-              {activeIsHuman() && phase !== "resolve" && (
-                <button onClick={confirmPhase} style={{
-                  width: "100%", background: "transparent",
-                  border: `2px solid ${WOPR_C.hot}`, color: WOPR_C.hot,
-                  padding: 8, fontSize: 9, letterSpacing: "0.25em",
-                  cursor: "pointer", fontFamily: "'Courier New', monospace", fontWeight: "bold",
-                }}>
-                  {isLaunchPhase() ? "✓ CONFIRM LAUNCH ORDERS" : "✓ CONFIRM INTERCEPTS"}
-                </button>
-              )}
-            </>
-          )}
-        </div>
-
-        {/* Scoreboard */}
-        <div style={{ display: "flex", justifyContent: "space-between",
-              width: "100%", maxWidth: SVG_W, marginTop: 8, paddingTop: 6,
-              borderTop: `1px solid ${WOPR_C.border}` }}>
-          {[["USA","us",WOPR_C.usaCol],["USSR","ru",WOPR_C.ussrCol]].map(([label, side, col]) => (
-            <div key={side} style={{ fontSize: 8, color: col }}>
-              <div style={{ letterSpacing: "0.2em", marginBottom: 2, fontWeight: "bold" }}>{label}</div>
-              <div>CITIES: {wopr_aliveCities(state, side).length}/10</div>
-              <div style={{ color: WOPR_C.siloCol }}>SILOS: {wopr_aliveSilos(state, side).length}/{wopr_getSide(state, side).silos.length}</div>
-              <div style={{ color: WOPR_C.subCol }}>SUBS: {wopr_aliveSubs(state, side).length}/{wopr_getSide(state, side).subs.length}</div>
-              <div style={{ color: WOPR_C.bomberCol }}>BMBR: {wopr_aliveBombers(state, side).length}/{wopr_getSide(state, side).bombers.length}</div>
-              <div style={{ color: WOPR_C.red }}>KIA: {wopr_totalCasualties(state, side).toFixed(1)}M</div>
-            </div>
-          ))}
-        </div>
-
-        {/* Log */}
-        <div ref={logRef} style={{ width: "100%", maxWidth: SVG_W,
-              marginTop: 8, height: 96, overflowY: "auto",
-              borderTop: `1px solid ${WOPR_C.border}`, paddingTop: 6,
-              display: "flex", flexDirection: "column", gap: 1 }}>
-          {state.log.map((line, i) => (
-            <div key={i} style={{ fontSize: 7.5, fontFamily: "monospace",
-                  letterSpacing: "0.04em",
-                  color: line.startsWith("▸") ? WOPR_C.hot
-                    : line.startsWith("A STRANGE") || line.startsWith("THE ONLY") || line.startsWith("HOW ABOUT") ? WOPR_C.amber
-                    : WOPR_C.mid }}>
-              {line || " "}
-            </div>
-          ))}
-        </div>
-      </div>
     </div>
   );
 }
@@ -3220,102 +2668,53 @@ const GAMES = [
     label: "Global Thermonuclear War",
     desc: "WOPR simulation — human or CPU each side",
     icon: "☢",
-    iconSize: "44px",
+    iconSize: 44,
     bg: "#000900",
     accent: "#00ff41",
   },
 ];
 
 function Menu({ onSelect }) {
+  const { w, short, tight } = useLayout();
+  const twoUp = w >= 560;
+  const link = { color: THEMES.menu.dim, textDecoration: "none", padding: "8px 12px", fontSize: 12 };
   return (
     <div style={{
-      minHeight: "100vh",
-      background: "#0a0a0a",
-      maxWidth: 420,
-      margin: "0 auto",
-      display: "flex",
-      flexDirection: "column",
-      alignItems: "center",
-      justifyContent: "center",
-      fontFamily: "'Courier New', monospace",
-      color: "#e8e8e8",
-      padding: "32px",
-      gap: "0",
+      minHeight: "100dvh", background: THEMES.menu.bg, color: THEMES.menu.fg, fontFamily: MONO,
+      display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
+      gap: tight ? 10 : "clamp(16px, 4vh, 40px)", padding: safePad(short ? 12 : 20),
     }}>
-      <a href="https://www.awrylabs.com" target="_blank" rel="noopener noreferrer" style={{
-        fontSize: "14px", letterSpacing: "0.05em", color: "#bbb",
-        marginBottom: "6px",
-        textDecoration: "none", transition: "color 0.15s",
-      }}
-      onMouseEnter={e => { e.currentTarget.style.color = "#fff"; }}
-      onMouseLeave={e => { e.currentTarget.style.color = "#bbb"; }}
-      ><em style={{ fontStyle: "italic" }}>awry</em><strong style={{ fontWeight: "bold" }}>Labs</strong> <span style={{ fontSize: 11 }}>↗</span></a>
-      <div style={{ fontSize: "26px", fontWeight: "bold", letterSpacing: "0.15em", marginBottom: "4px", color: "#00ff41", textShadow: "0 0 8px rgba(0,255,65,0.4)" }}>
-        WOPR
-      </div>
-      <div style={{ fontSize: "12px", color: "#bbb", letterSpacing: "0.18em", marginBottom: "8px", fontWeight: "bold" }}>
-        GAME SELECTION
-      </div>
-      <div style={{ fontSize: "10px", color: "#888", letterSpacing: "0.2em", marginBottom: "48px" }}>
-        SHALL WE PLAY A GAME?
+      <div style={{ textAlign: "center" }}>
+        <a href="https://www.awrylabs.com" target="_blank" rel="noopener noreferrer" style={{ ...link, fontSize: 14, color: "#bbb" }}
+        ><em>awry</em><strong>Labs</strong> <span style={{ fontSize: 11 }}>↗</span></a>
+        <div style={{ fontSize: short ? 22 : 30, fontWeight: "bold", letterSpacing: "0.15em", textIndent: "0.15em", margin: short ? "4px 0 0" : "8px 0 4px", color: "#00ff41", textShadow: "0 0 8px rgba(0,255,65,0.4)" }}>
+          WOPR
+        </div>
+        <div style={{ fontSize: 12, color: THEMES.menu.dim, letterSpacing: "0.18em" }}>SHALL WE PLAY A GAME?</div>
       </div>
 
-      <div style={{ display: "flex", flexDirection: "column", gap: "16px", width: "100%", maxWidth: "320px" }}>
+      {/* One column on phones, two when there's room. The war game spans the full row. */}
+      <div style={{ display: "grid", gridTemplateColumns: twoUp ? "1fr 1fr" : "1fr", gap: tight ? 8 : 14, width: "100%", maxWidth: twoUp ? 760 : 380 }}>
         {GAMES.map(game => (
-          <button
-            key={game.id}
-            onClick={() => onSelect(game.id)}
-            style={{
-              background: `${game.accent}10`,
-              border: `2px solid ${game.accent}66`,
-              borderRadius: "8px",
-              padding: "20px 24px",
-              cursor: "pointer",
-              textAlign: "left",
-              fontFamily: "'Courier New', monospace",
-              color: "#fff",
-              transition: "all 0.2s",
-              display: "flex",
-              alignItems: "center",
-              gap: "20px",
-            }}
-            onMouseEnter={e => {
-              e.currentTarget.style.borderColor = game.accent;
-              e.currentTarget.style.background = `${game.accent}22`;
-            }}
-            onMouseLeave={e => {
-              e.currentTarget.style.borderColor = `${game.accent}66`;
-              e.currentTarget.style.background = `${game.accent}10`;
-            }}
-          >
-            <div style={{ fontSize: game.iconSize || "22px", letterSpacing: "0.1em", color: game.accent, minWidth: "52px", textAlign: "center", whiteSpace: "pre", lineHeight: game.iconLineHeight || 1.15 }}>
+          <button key={game.id} onClick={() => onSelect(game.id)} style={{
+            gridColumn: game.id === "wopr" ? "1 / -1" : undefined,
+            background: `${game.accent}14`, border: `2px solid ${game.accent}77`, borderRadius: 8,
+            padding: short ? "8px 16px" : "clamp(12px, 2.2vh, 20px) 18px", cursor: "pointer", textAlign: "left",
+            fontFamily: MONO, color: "#fff", display: "flex", alignItems: "center", gap: 16,
+          }}>
+            <div style={{ fontSize: game.iconSize || 22, letterSpacing: "0.1em", color: game.accent, minWidth: 52, textAlign: "center", whiteSpace: "pre", lineHeight: game.iconLineHeight || 1.15 }}>
               {game.icon}
             </div>
-            <div>
-              <div style={{ fontSize: "14px", fontWeight: "bold", letterSpacing: "0.08em", marginBottom: "4px", color: "#fff" }}>
-                {game.label}
-              </div>
-              <div style={{ fontSize: "11px", color: "#ddd", letterSpacing: "0.1em" }}>
-                {game.desc}
-              </div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 14, fontWeight: "bold", letterSpacing: "0.06em", marginBottom: 4 }}>{game.label}</div>
+              <div style={{ fontSize: 11, color: "#ddd", letterSpacing: "0.04em" }}>{game.desc}</div>
             </div>
-            <div style={{ marginLeft: "auto", fontSize: "20px", color: game.accent, fontWeight: "bold" }}>›</div>
+            <div style={{ fontSize: 20, color: game.accent, fontWeight: "bold" }}>›</div>
           </button>
         ))}
       </div>
 
-      <div style={{ marginTop: "48px", fontSize: "10px", color: "#777", letterSpacing: "0.25em" }}>
-        VS CPU · VS HUMAN · CPU VS CPU
-      </div>
-
-      <a href="https://awrylabs.com/wopr/privacy/" target="_blank" rel="noopener noreferrer" style={{
-        marginTop: "12px", padding: "8px 12px",
-        fontSize: "11px", letterSpacing: "0.15em", color: "#999",
-        textDecoration: "none", transition: "color 0.15s",
-      }}
-      onMouseEnter={e => { e.currentTarget.style.color = "#fff"; }}
-      onMouseLeave={e => { e.currentTarget.style.color = "#999"; }}
-      >PRIVACY <span style={{ fontSize: 9 }}>↗</span></a>
+      <a href="https://awrylabs.com/wopr/privacy/" target="_blank" rel="noopener noreferrer" style={{ ...link, letterSpacing: "0.15em" }}>PRIVACY <span style={{ fontSize: 9 }}>↗</span></a>
     </div>
   );
 }
