@@ -1522,31 +1522,32 @@ const wopr_kindColor = (kind, side) => ({ silo: WOPR_C.siloCol, bomber: WOPR_C.b
 const WOPR_KM_MIN = 6500;
 const WOPR_KM_MAX = 13500;
 
-// Cities, bases and silo fields at their real positions. The arsenals are those of 1983, the year of WarGames.
+// Cities, bases and silo fields at their real positions. Everything is as it was in 1983, the year
+// of WarGames: each side's ten largest cities, by the names they had then, and its arsenal. Populations are in millions.
 const WOPR_RU_CITIES = [
-  { id:"mow", name:"MOSCOW",         pop:12.5, lat:55.8, lon:37.6,  region:"west"    },
-  { id:"spb", name:"ST PETERSBURG",  pop:5.4,  lat:59.9, lon:30.3,  region:"west"    },
-  { id:"nov", name:"NOVOSIBIRSK",    pop:1.6,  lat:55.0, lon:82.9,  region:"east"    },
-  { id:"ykt", name:"YEKATERINBURG",  pop:1.5,  lat:56.8, lon:60.6,  region:"central" },
-  { id:"nnv", name:"N NOVGOROD",     pop:1.2,  lat:56.3, lon:44.0,  region:"west"    },
-  { id:"kaz", name:"KAZAN",          pop:1.2,  lat:55.8, lon:49.1,  region:"central" },
-  { id:"che", name:"CHELYABINSK",    pop:1.1,  lat:55.2, lon:61.4,  region:"central" },
-  { id:"oms", name:"OMSK",           pop:1.2,  lat:55.0, lon:73.4,  region:"east"    },
-  { id:"sam", name:"SAMARA",         pop:1.1,  lat:53.2, lon:50.1,  region:"west"    },
-  { id:"ros", name:"ROSTOV",         pop:1.1,  lat:47.2, lon:39.7,  region:"west"    },
+  { id:"mow", name:"MOSCOW",         pop:8.3,  lat:55.8, lon:37.6,  region:"west"    },
+  { id:"len", name:"LENINGRAD",      pop:4.8,  lat:59.9, lon:30.3,  region:"west"    },
+  { id:"kie", name:"KIEV",           pop:2.4,  lat:50.5, lon:30.5,  region:"west"    },
+  { id:"tas", name:"TASHKENT",       pop:1.9,  lat:41.3, lon:69.3,  region:"south"   },
+  { id:"bak", name:"BAKU",           pop:1.6,  lat:40.4, lon:49.8,  region:"south"   },
+  { id:"kha", name:"KHARKOV",        pop:1.5,  lat:50.0, lon:36.2,  region:"west"    },
+  { id:"min", name:"MINSK",          pop:1.4,  lat:53.9, lon:27.6,  region:"west"    },
+  { id:"gor", name:"GORKY",          pop:1.4,  lat:56.3, lon:44.0,  region:"central" },
+  { id:"nov", name:"NOVOSIBIRSK",    pop:1.4,  lat:55.0, lon:82.9,  region:"east"    },
+  { id:"sve", name:"SVERDLOVSK",     pop:1.3,  lat:56.8, lon:60.6,  region:"central" },
 ];
 
 const WOPR_US_CITIES = [
-  { id:"nyc", name:"NEW YORK",       pop:8.3,  lat:40.7, lon:-74.0,  region:"east"    },
-  { id:"la",  name:"LOS ANGELES",    pop:4.0,  lat:34.1, lon:-118.2, region:"west"    },
-  { id:"chi", name:"CHICAGO",        pop:2.7,  lat:41.9, lon:-87.6,  region:"central" },
-  { id:"hou", name:"HOUSTON",        pop:2.3,  lat:29.8, lon:-95.4,  region:"south"   },
-  { id:"phx", name:"PHOENIX",        pop:1.6,  lat:33.4, lon:-112.1, region:"west"    },
-  { id:"phi", name:"PHILADELPHIA",   pop:1.6,  lat:40.0, lon:-75.2,  region:"east"    },
-  { id:"sat", name:"SAN ANTONIO",    pop:1.4,  lat:29.4, lon:-98.5,  region:"south"   },
-  { id:"sdg", name:"SAN DIEGO",      pop:1.4,  lat:32.7, lon:-117.2, region:"west"    },
-  { id:"dal", name:"DALLAS",         pop:1.3,  lat:32.8, lon:-96.8,  region:"south"   },
-  { id:"det", name:"DETROIT",        pop:0.7,  lat:42.3, lon:-83.0,  region:"central" },
+  { id:"nyc", name:"NEW YORK",       pop:7.1,  lat:40.7, lon:-74.0,  region:"east"    },
+  { id:"la",  name:"LOS ANGELES",    pop:3.0,  lat:34.1, lon:-118.2, region:"west"    },
+  { id:"chi", name:"CHICAGO",        pop:3.0,  lat:41.9, lon:-87.6,  region:"central" },
+  { id:"hou", name:"HOUSTON",        pop:1.7,  lat:29.8, lon:-95.4,  region:"south"   },
+  { id:"phi", name:"PHILADELPHIA",   pop:1.7,  lat:40.0, lon:-75.2,  region:"east"    },
+  { id:"det", name:"DETROIT",        pop:1.1,  lat:42.3, lon:-83.0,  region:"central" },
+  { id:"dal", name:"DALLAS",         pop:0.9,  lat:32.8, lon:-96.8,  region:"south"   },
+  { id:"sdg", name:"SAN DIEGO",      pop:0.9,  lat:32.7, lon:-117.2, region:"west"    },
+  { id:"phx", name:"PHOENIX",        pop:0.8,  lat:33.4, lon:-112.1, region:"west"    },
+  { id:"sat", name:"SAN ANTONIO",    pop:0.8,  lat:29.4, lon:-98.5,  region:"south"   },
 ];
 
 const WOPR_RU_SILOS = [
@@ -1595,9 +1596,10 @@ const WOPR_BOMBER_BASES = {
     { name:"CASTLE B-52",        lat:37.4, lon:-120.6 },
   ],
   ru: [
-    { name:"UZIN TU-95",         lat:49.8, lon:30.4   },
+    { name:"SOLTSY TU-22M",      lat:58.1, lon:30.3   },
     { name:"MOZDOK TU-95",       lat:43.8, lon:44.6   },
     { name:"ENGELS 3M",          lat:51.5, lon:46.2   },
+    { name:"RYAZAN TU-95",       lat:54.6, lon:39.6   },
     { name:"DOLON TU-95",        lat:50.5, lon:79.2   },
     { name:"BELAYA TU-22M",      lat:52.9, lon:103.6  },
     { name:"UKRAINKA TU-95",     lat:51.2, lon:128.4  },
@@ -1667,14 +1669,14 @@ function wopr_distNorm(km) {
   return Math.max(0, Math.min(1, (km - WOPR_KM_MIN) / (WOPR_KM_MAX - WOPR_KM_MIN)));
 }
 // Intercept chance — distance + region. Closer = harder (less warning).
-// 40% to 95% by formula, about 80% at most on this map (the longest shot is ~11,300 km).
+// 40% to 95% by formula, about 80% at most on this map (the longest shot is ~11,800 km).
 function wopr_interceptChance(defenderCity, source, target) {
   if (!source || !target) return 0.6; // safe fallback
   const dn = wopr_distNorm(greatCircleKm(source, target));
   return 0.40 + 0.50 * dn + (defenderCity.region === target.region ? 0.05 : 0);
 }
 // Bomber AAA reach — distance only. Closer target = less AAA exposure.
-// 35% to 75% by formula, about 48% to 75% on this map.
+// 35% to 75% by formula, about 45% to 75% on this map.
 function wopr_bomberReach(source, target) {
   if (!source || !target) return 0.5;
   const dn = wopr_distNorm(greatCircleKm(source, target));
@@ -2187,7 +2189,7 @@ function wopr_scriptStrikes(before, strikes) {
 const WOPR_DEMO = scheduleStrikes([
   ["us", WOPR_US_SILOS[2], WOPR_RU_CITIES[0]], ["ru", WOPR_RU_SILOS[9], WOPR_US_CITIES[1]],
   ["us", { lat: 52, lon: -30, name: "NORTH ATLANTIC" }, WOPR_RU_CITIES[1], "sub"], ["ru", { lat: 40, lon: -42, name: "MID-ATLANTIC" }, WOPR_US_CITIES[0], "sub"],
-  ["us", WOPR_BOMBER_BASES.us[5], WOPR_RU_CITIES[4], "bomber"], ["ru", WOPR_BOMBER_BASES.ru[2], WOPR_US_CITIES[2], "bomber", "shotdown"],
+  ["us", WOPR_BOMBER_BASES.us[5], WOPR_RU_CITIES[7], "bomber"], ["ru", WOPR_BOMBER_BASES.ru[2], WOPR_US_CITIES[2], "bomber", "shotdown"],
 ].map(([side, from, to, kind, outcome = "hit"], i) => ({
   from, to, outcome, sourceId: i, color: WOPR_SIDES[side].color,
   kind: kind === "bomber" ? kind : "missile", route: kind === "sub" ? wopr_subRoute(side, from) : undefined,

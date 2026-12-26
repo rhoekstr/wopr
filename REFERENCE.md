@@ -251,9 +251,9 @@ Each side has THREE distinct platform types. Counts AND positions are **randomiz
 |---|---|---|---|---|---|---|
 | Silo (ICBM) | 5–8 | random subset of the real 1983 ICBM bases (9 USA, 14 USSR) | 2 | YES (a hit silo can't fire, even that round) | YES | up to 2 missiles |
 | SSBN (sub) | 1–3 | random station in an open-ocean patrol zone | 2 | NO | YES | up to 2 missiles |
-| Bomber | 2–4 | random subset of real bomber bases (11 USA, 6 USSR), skipping any within 150 km of a silo in play | 1 | NO | NO | 1 sortie |
+| Bomber | 2–4 | random subset of real bomber bases (11 USA, 7 USSR), skipping any within 150 km of a silo in play | 1 | NO | NO | 1 sortie |
 
-**The arsenals are those of 1983**, the year of WarGames and of the USSR on the map:
+**Cities (§9.4) and arsenals are those of 1983**, the year of WarGames and of the USSR on the map:
 
 - **USA silos** are all nine bases still on alert that year: six Minuteman wings and the last three Titan II wings (Davis-Monthan, McConnell, Little Rock).
 - **USSR silos** are fourteen of its silo-based missile divisions, including those in Ukraine and Kazakhstan.
@@ -280,19 +280,19 @@ USSR cities are deliberately PINK rather than amber to avoid clashing with silo 
 
 ### 9.4 Cities
 
-10 per side at real lat/lon. Each starts with:
+The ten largest of 1983 on each side, under the names they had then (Leningrad, Kiev, Gorky, Sverdlovsk), at real lat/lon. Each starts with:
 - `alive: true`
 - `interceptors`: **randomized per city per side** — 1 (25%), 2 (50%), or 3 (25%). 2 is most common.
 - `casualties: 0` (only set when destroyed)
 - `bias`: a random `1 ± 30%` perturbation, used by the AI for target ranking. Different each game; never shown.
 
-Population (in millions) is preset and shown as casualty estimates when destroyed.
+Population (in millions, city proper; Baku's includes its suburbs, as Soviet lists did) is preset, close to the early-1980s official figures, and shown as casualty estimates when destroyed.
 
 The total interceptor budget per side (sum of all cities' counts at game start, ~10–30) is stored on `state.{side}.maxInterceptors` and used by the per-round cap formula.
 
 ### 9.5 Regions
 
-USA cities/silos are tagged `west | central | south | east`. USSR `west | central | east`. Region matters for intercept chance (§9.10).
+USA cities/silos are tagged `west | central | south | east`. USSR `west | central | south | east`. Region matters for intercept chance (§9.10).
 
 ### 9.6 Mode + side selection
 
@@ -363,7 +363,7 @@ distNorm   = clamp(0..1, (great-circle km − 6500) / 7000)
 chance     = 0.40 + 0.50 × distNorm + 0.05 × sameRegion
 ```
 
-In play this is roughly **40% to 80%**, because the longest shot on the map is about 11,300 km. Multiple interceptors stack: N independent rolls give a combined stop chance of `1 − (1 − p)^N`.
+In play this is roughly **40% to 80%**, because the longest shot on the map is about 11,800 km. Multiple interceptors stack: N independent rolls give a combined stop chance of `1 − (1 − p)^N`.
 
 **Intercept cap**: `max(0, sideMax − own_launches × 3)` per round, where `sideMax` is this side's total starting interceptors. Heavy offense buys lighter defense. The panel shows the smaller of this cap and what your living cities still hold (`wopr_usableInterceptors`).
 
@@ -373,7 +373,7 @@ In play this is roughly **40% to 80%**, because the longest shot on the map is a
 
 Order of operations in `wopr_resolveRound`:
 
-1. **Every shot is rolled.** Each interceptor assigned to a missile rolls its `chance` until one stops it. Bombers roll once against air defense (`0.75 − 0.40 × distNorm`, about 48%–75% get through; farther targets mean more time over hostile airspace).
+1. **Every shot is rolled.** Each interceptor assigned to a missile rolls its `chance` until one stops it. Bombers roll once against air defense (`0.75 − 0.40 × distNorm`, about 45%–75% get through; farther targets mean more time over hostile airspace).
 2. **Silos** (`wopr_silosHit`). A silo is destroyed only by a shot that gets through, and **a silo that is hit fires nothing that round**. Its missiles never leave, so they hit nothing and cost the defender no interceptors. When silos on both sides target each other, a coin flip decides whose missiles land first.
 3. **Everything that got off the ground plays out.** Interceptors used are spent, launchers are flagged `launched: true`, and shots that get through destroy cities (50–90% population casualties).
 4. **DEFCON adjustment** — see §9.12.
