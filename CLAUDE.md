@@ -21,7 +21,7 @@ custom domain is bound by `public/CNAME` (Vite copies it into `dist/`) plus a Cl
 on the next deploy. Because main auto-deploys, **main is always shippable**.
 
 ## Architecture
-React 18 (function components), Vite 5, ESM. The app shell is the game-selection menu; each game is a
+React 18 (function components), Vite 6, ESM. The app shell is the game-selection menu; each game is a
 self-contained component under `src/`, owning its own turn state and win detection. The full
 architecture and per-game gameplay spec is in `REFERENCE.md` — read it before changing a game, and
 update it in the same change.

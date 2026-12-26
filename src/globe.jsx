@@ -198,6 +198,7 @@ function createGlobe(canvas, callbacks) {
   let W = 0, H = 0, R = 1, cx = 0, cy = 0;
   let cam = { lat: 52, lon: -60, zoom: 1 };
   let move = null;            // camera flight in progress
+  let sway = 0, drift = 0;    // idle sway in degrees, and how much of it is applied (0 to 1)
   let view = null;            // last requested view, re-fitted on resize
   let userMoved = false;
   let scene = { sites: [], arcs: [] };
@@ -266,8 +267,12 @@ function createGlobe(canvas, callbacks) {
     } else if (view?.spin && !userMoved && !calm.matches) {
       cam.lon = wrapLon(cam.lon + view.spin * dt);
     }
-    const sway = view?.sway && !userMoved && !move && !calm.matches;
-    setBasis(sway ? { ...cam, lon: cam.lon + view.sway * Math.sin(now / 2600), lat: cam.lat + 0.25 * view.sway * Math.sin(now / 3400) } : cam);
+    // Sway fades in and out, so the globe never jumps when a flight ends or a finger lands.
+    const idle = view?.sway && !userMoved && !move && !calm.matches;
+    if (idle) sway = view.sway;
+    drift = calm.matches ? 0 : drift + ((idle ? 1 : 0) - drift) * Math.min(1, dt * 2.5);
+    const k = sway * drift;
+    setBasis({ ...cam, lon: cam.lon + k * Math.sin(now / 2600), lat: cam.lat + 0.25 * k * Math.sin(now / 3400) });
   }
 
   // ── World ──
@@ -472,11 +477,11 @@ function createGlobe(canvas, callbacks) {
     ctx.closePath();
   }
   const unitScale = () => clamp(R / 330, 0.62, 1.2);
-  // A unit drawn at any angle, for aircraft and submarines under way.
-  function drawUnit(kind, p, turn, size, color, alpha = 1, flip = 1) {
+  // A unit under way: aircraft turn to their heading, submarines are always seen side on.
+  function drawUnit(kind, p, turn, size, color, alpha = 1) {
     if (color) glowDot(p, 15 * size, color, 0.4 * alpha);
     ctx.save();
-    ctx.translate(p.x, p.y); ctx.rotate(turn); ctx.scale(flip, 1);
+    ctx.translate(p.x, p.y); ctx.rotate(turn);
     ctx.globalAlpha = alpha;
     poly(0, 0, size, UNIT_SHAPES[kind]);
     ctx.fillStyle = PALETTE[kind] || color; ctx.strokeStyle = PALETTE.ink; ctx.lineWidth = 1;
@@ -596,7 +601,7 @@ function createGlobe(canvas, callbacks) {
   }
   function drawVoyage(v, elapsed) {
     const u = clamp((elapsed - v.start) / v.dur, 0, 1), e = u * u * (3 - 2 * u);
-    const p = project(voyagePoint(v, e)), q = project(voyagePoint(v, e + 0.01)), o = project(voyagePoint(v, e - 0.01));
+    const p = project(voyagePoint(v, e));
     if (u < 1) {                                // wake, fading astern
       const tail = Math.min(0.22, e);
       for (let b = 0; b < 4; b++) {
@@ -608,8 +613,7 @@ function createGlobe(canvas, callbacks) {
       }
       ctx.globalAlpha = 1;
     }
-    // Seen side on, so it faces left or right rather than turning.
-    if (!p.hidden) drawUnit("sub", p, 0, unitScale(), v.color, 1, q.x - o.x < 0 ? -1 : 1);
+    if (!p.hidden) drawUnit("sub", p, 0, unitScale(), v.color);
   }
   function drawFlak(s, t) {
     s.flak.forEach((b, k) => {

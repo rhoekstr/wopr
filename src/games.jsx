@@ -1,5 +1,6 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
 import { Globe, UNIT_SHAPES, scheduleStrikes, greatCircleKm } from "./globe.jsx";
+import { dab_makeState, dab_apply, dab_getCpuMove } from "./dab.js";
 import { GameIcon, ModeIcon, LevelIcon, ReplayIcon, TrefoilIcon, UnitIcon, Thinking, Cursor, Emblem, Confetti, WinLine, PULSE, ARRIVE, ONCE } from "./icons.jsx";
 
 // ─── Shared constants ──────────────────────────────────────────────────────────
@@ -85,15 +86,16 @@ function SetupBars({ theme, mode, onMode, difficulty, onDifficulty, difficulties
   </>;
 }
 
-function ActionButton({ onClick, disabled, theme, color, solid = false, children, style }) {
-  const c = color || theme.on;
+// `idle` looks disabled but keeps keyboard focus, for a button that will be back in a moment.
+function ActionButton({ onClick, disabled, idle, theme, color, solid = false, children, style }) {
+  const c = color || theme.on, off = disabled || idle;
   return (
-    <button onClick={onClick} disabled={disabled} style={{
+    <button onClick={onClick} disabled={disabled} aria-disabled={idle || undefined} style={{
       minHeight: 42, padding: "0 20px", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 9,
-      background: solid ? c : "transparent", border: `2px solid ${disabled ? theme.line : c}`,
-      color: disabled ? theme.line : solid ? theme.bg : "#fff",
+      background: solid ? c : "transparent", border: `2px solid ${off ? theme.line : c}`,
+      color: off ? theme.line : solid ? theme.bg : "#fff",
       fontSize: 12, letterSpacing: "0.18em", textTransform: "uppercase",
-      cursor: disabled ? "default" : "pointer", borderRadius: 3,
+      cursor: off ? "default" : "pointer", borderRadius: 3,
       fontWeight: "bold", fontFamily: MONO, ...style,
     }}>{children}</button>
   );
@@ -154,6 +156,8 @@ function GameOver({ theme, result, onAgain, againLabel = "Play Again", viewLabel
   if (stage !== "open") return null;
   const { pieces, title, detail, color, celebrate } = result;
   const button = { padding: "0 12px", letterSpacing: "0.08em", flex: "1 1 auto" };
+  // Both buttons vanish when pressed, so pass their focus to the board behind the card.
+  const leave = then => e => { e.currentTarget.closest('[tabindex="-1"]')?.focus({ preventScroll: true }); then(); };
   return (
     <div style={{ position: "absolute", inset: 0, zIndex: 2, display: "flex", alignItems: "center", justifyContent: "center", background: `${theme.bg}99` }}>
       {celebrate && <Confetti color={color} />}
@@ -166,8 +170,8 @@ function GameOver({ theme, result, onAgain, againLabel = "Play Again", viewLabel
         <div style={{ fontSize: compact ? 22 : "clamp(24px, 6.5vw, 32px)", lineHeight: 1.1, fontWeight: "bold", letterSpacing: "0.06em", color, textTransform: "uppercase", textShadow: `0 0 14px ${color}88` }}>{title}</div>
         <div style={{ fontSize: 13, lineHeight: 1.4, color: "#fff" }}>{detail}</div>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8, width: "100%", marginTop: 4 }}>
-          <ActionButton theme={theme} color={color} solid onClick={onAgain} style={button}>{againLabel}</ActionButton>
-          <ActionButton theme={theme} onClick={() => setStage("dismissed")} style={button}>{viewLabel}</ActionButton>
+          <ActionButton theme={theme} color={color} solid onClick={leave(onAgain)} style={button}>{againLabel}</ActionButton>
+          <ActionButton theme={theme} onClick={leave(() => setStage("dismissed"))} style={button}>{viewLabel}</ActionButton>
         </div>
       </div>
     </div>
@@ -176,8 +180,9 @@ function GameOver({ theme, result, onAgain, againLabel = "Play Again", viewLabel
 
 // Frame shared by the four board games. Portrait stacks: bar, setup, status, board, actions.
 // Wide puts the board on the left at full height and everything else in a side panel.
+// `heard` is the latest move in words, for screen readers only.
 // The board gets whatever space is left; its SVG scales to fit, so there are no fixed sizes.
-function GameShell({ theme, id, result, onAgain, title, subtitle, onBack, setup, status, statusColor, detail, scores, board, actions, note }) {
+function GameShell({ theme, id, result, onAgain, title, subtitle, onBack, setup, status, statusColor, detail, heard, scores, board, actions, note }) {
   const { wide, tight } = useLayout();
   const over = !!result;
   const gap = tight ? 7 : 12;
@@ -207,13 +212,14 @@ function GameShell({ theme, id, result, onAgain, title, subtitle, onBack, setup,
             fontSize: 18, lineHeight: "24px", fontWeight: "bold", minHeight: 24, padding: "0 12px", borderRadius: 3,
             color: over ? theme.bg : statusColor, background: over ? statusColor : "transparent",
           }}>{status}</div>
+          <div aria-live="polite" className="vh">{heard}</div>
           {detail !== undefined && <div style={{ fontSize: 10, color: theme.dim, letterSpacing: "0.12em", minHeight: 14 }}>{detail}</div>}
         </div>
         <div style={{ order: 5 }}><Scoreboard items={scores} theme={theme} /></div>
         <div style={{ order: 7, display: "flex", gap: 10, marginTop: 2 }}>{actions}</div>
         <div style={{ order: 8, fontSize: 10, color: theme.dim, letterSpacing: "0.08em", textAlign: "center" }}>{note}</div>
       </div>
-      <div style={wide
+      <div tabIndex={-1} style={wide
         ? { order: 1, flex: "1 1 0", height: "100%", position: "relative", minWidth: 0, maxWidth: 760, maxHeight: 760, margin: "auto 0" }
         : { order: 6, flex: "1 1 0", width: "100%", maxWidth: 760, minHeight: boardMin, position: "relative" }}>
         {board}
@@ -349,6 +355,7 @@ function TicTacToe({ onBack }) {
   const [playerGoesFirst, setPlayerGoesFirst] = useState(true);
   const [scores, setScores] = useState({ X: 0, O: 0, draw: 0 });
   const [flash, setFlash] = useState(null);
+  const [last, setLast] = useState(null);
   const scoredRef = useRef(false);
 
   const result = tttCheckWinner(squares);
@@ -367,7 +374,7 @@ function TicTacToe({ onBack }) {
     const timer = setTimeout(() => {
       const idx = tttGetCpuMove(squares, mark, difficulty);
       const next = [...squares]; next[idx] = mark;
-      setSquares(next); setXIsNext(v => !v);
+      setSquares(next); setXIsNext(!xIsNext); setLast(idx);
       setFlash(idx); setTimeout(() => setFlash(null), 400);
     }, mode === "cpu-cpu" ? 700 : 450);
     return () => clearTimeout(timer);
@@ -376,12 +383,12 @@ function TicTacToe({ onBack }) {
   function handleClick(i) {
     if (isCpuTurn || squares[i] || result || mode === "cpu-cpu") return;
     const next = [...squares]; next[i] = xIsNext ? "X" : "O";
-    setSquares(next); setXIsNext(v => !v);
+    setSquares(next); setXIsNext(!xIsNext); setLast(i);
   }
 
   function resetGame(pf = playerGoesFirst) {
     scoredRef.current = false;
-    setSquares(Array(9).fill(null));
+    setSquares(Array(9).fill(null)); setLast(null);
     setXIsNext(mode === "vs-cpu" ? pf : true);
     setFlash(null);
   }
@@ -418,6 +425,7 @@ function TicTacToe({ onBack }) {
       setup={<SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
         onDifficulty={d => { setDifficulty(d); resetGame(); }} />}
       status={statusText} statusColor={statusColor}
+      heard={last !== null && `${squares[last]} at row ${Math.floor(last / 3) + 1}, column ${last % 3 + 1}`}
       detail={mode === "vs-cpu" && !result ? (playerGoesFirst ? "PLAYER goes first" : "CPU goes first") : ""}
       scores={[
         { label: xLabel, value: scores.X, color: "#4ade80" },
@@ -459,8 +467,8 @@ function TicTacToe({ onBack }) {
 const C4_ROWS = 6, C4_COLS = 7, C4_EMPTY = null;
 const C4_CELL = 44, C4_PAD = 6;
 const C4_COLORS = {
-  R: { fill: "#ef4444", glow: "rgba(239,68,68,0.5)", shine: "#fca5a5" },
-  Y: { fill: "#eab308", glow: "rgba(234,179,8,0.5)", shine: "#fde68a" },
+  R: { fill: "#ef4444", shine: "#fca5a5" },
+  Y: { fill: "#eab308", shine: "#fde68a" },
 };
 
 function c4MakeBoard() {
@@ -575,8 +583,8 @@ function c4GetBestCol(board, mark, depth) {
     const { wins, draws, losses } = c4CountLeaves(next, mark, opp, Math.min(depth - 1, 3));
     return { c, outcome, rate: wins / (wins + draws + losses) };
   });
-  const safe = evaluated.filter(x => x.outcome !== "loss");
-  const pool = safe.length ? safe : evaluated;
+  const won = evaluated.filter(x => x.outcome === "win"), safe = evaluated.filter(x => x.outcome !== "loss");
+  const pool = won.length ? won : safe.length ? safe : evaluated;
   const best = Math.max(...pool.map(x => x.rate));
   return pick(pool.filter(x => x.rate === best)).c;
 }
@@ -603,6 +611,7 @@ function Connect4({ onBack }) {
   const [hoverCol, setHoverCol] = useState(null);
   const [animating, setAnimating] = useState(false);
   const [dropping, setDropping] = useState(null);
+  const [last, setLast] = useState(null);
   const [playerGoesFirst, setPlayerGoesFirst] = useState(true);
   const scoredRef = useRef(false);
   const boardRef = useRef(board);
@@ -633,7 +642,7 @@ function Connect4({ onBack }) {
     const row = c4GetRow(currentBoard, col); if (row === -1) return;
     dropPiece(col, mark, currentBoard, landRow => {
       const next = currentBoard.map(r => [...r]); next[landRow][col] = mark;
-      setBoard(next);
+      setBoard(next); setLast({ col, mark });
       const res = c4CheckWinner(next);
       if (res && !scoredRef.current) {
         scoredRef.current = true; setResult(res);
@@ -660,7 +669,7 @@ function Connect4({ onBack }) {
   function resetGame(pf = playerGoesFirst) {
     cancelAnimationFrame(frameRef.current);
     scoredRef.current = false; setBoard(c4MakeBoard()); setResult(null);
-    setDropping(null); setAnimating(false); setHoverCol(null);
+    setDropping(null); setAnimating(false); setHoverCol(null); setLast(null);
     setCurrentMark(mode === "vs-cpu" && !pf ? "Y" : "R");
   }
 
@@ -709,6 +718,7 @@ function Connect4({ onBack }) {
       setup={<SetupBars theme={theme} mode={mode} onMode={changeMode} difficulty={difficulty}
         onDifficulty={d => { setDifficulty(d); resetGame(); }} />}
       status={statusText} statusColor={statusColor}
+      heard={last && `${last.mark === "R" ? "Red" : "Yellow"} in column ${last.col + 1}`}
       detail={mode === "vs-cpu" && !result ? (playerGoesFirst ? "PLAYER goes first" : "CPU goes first") : ""}
       scores={[
         { label: rLabel, value: scores.R, color: C4_COLORS.R.fill },
@@ -727,9 +737,7 @@ function Connect4({ onBack }) {
                 <circle cx={colX(c)} cy={rowY(r)} r={radius + 1.5} fill="#050b16" />
                 {val && piece(colX(c), rowY(r), val)}
                 {isWin && (
-                  <circle cx={colX(c)} cy={rowY(r)} r={radius + 1} fill="none" stroke="#fff" strokeWidth={2.5}>
-                    <animate attributeName="opacity" values="1;0.25;1" dur="1s" repeatCount="indefinite" />
-                  </circle>
+                  <circle className={PULSE} cx={colX(c)} cy={rowY(r)} r={radius + 1} fill="none" stroke="#fff" strokeWidth={2.5} />
                 )}
               </g>
             );
@@ -766,174 +774,24 @@ const DAB_DOT_R = 4.5;
 const dab_color = player => (player === "P1" ? DAB_P1 : DAB_P2);
 
 // Edges and boxes hold the player who drew or closed them, or null/false.
-function dab_makeState(N) {
-  return {
-    h: Array(N + 1).fill(null).map(() => Array(N).fill(false)),
-    v: Array(N).fill(null).map(() => Array(N + 1).fill(false)),
-    boxes: Array(N).fill(null).map(() => Array(N).fill(null)),
-    turn: "P1", scores: { P1: 0, P2: 0 }, done: false, lastMove: null,
-  };
-}
-
-function dab_clone(s) {
-  return {
-    h: s.h.map(r => [...r]), v: s.v.map(r => [...r]),
-    boxes: s.boxes.map(r => [...r]),
-    turn: s.turn, scores: { ...s.scores }, done: s.done, lastMove: s.lastMove,
-  };
-}
-
-function dab_checkBoxes(h, v, N) {
-  const closed = [];
-  for (let r = 0; r < N; r++)
-    for (let c = 0; c < N; c++)
-      if (h[r][c] && h[r+1][c] && v[r][c] && v[r][c+1]) closed.push([r, c]);
-  return closed;
-}
-
-function dab_apply(state, move, N) {
-  const s = dab_clone(state);
-  const { type, r, c } = move;
-  s.lastMove = move;
-  s[type][r][c] = s.turn;
-  const allClosed = dab_checkBoxes(s.h, s.v, N);
-  let newlyClosed = 0;
-  for (const [br, bc] of allClosed) {
-    if (!s.boxes[br][bc]) { s.boxes[br][bc] = s.turn; s.scores[s.turn]++; newlyClosed++; }
-  }
-  if (newlyClosed === 0) s.turn = s.turn === "P1" ? "P2" : "P1";
-  if (s.scores.P1 + s.scores.P2 === N * N) s.done = true;
-  return s;
-}
-
-function dab_legal(state, N) {
-  const moves = [];
-  for (let r = 0; r <= N; r++) for (let c = 0; c < N; c++) if (!state.h[r][c]) moves.push({ type: "h", r, c });
-  for (let r = 0; r < N; r++) for (let c = 0; c <= N; c++) if (!state.v[r][c]) moves.push({ type: "v", r, c });
-  return moves;
-}
-
-function dab_boxEdges(h, v, r, c) {
-  return (h[r][c]?1:0)+(h[r+1][c]?1:0)+(v[r][c]?1:0)+(v[r][c+1]?1:0);
-}
-
-function dab_heuristic(state, N, mark) {
-  const opp = mark === "P1" ? "P2" : "P1";
-  let score = (state.scores[mark] - state.scores[opp]) * 100;
-  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
-    if (state.boxes[r][c]) continue;
-    const e = dab_boxEdges(state.h, state.v, r, c);
-    if (e === 3) score += state.turn === mark ? 2 : -8;
-    if (e === 2) score -= 1;
-    if (e <= 1) { const dr = Math.abs(r-(N-1)/2), dc = Math.abs(c-(N-1)/2); score += (N-dr-dc)*0.05; }
-  }
-  score += Math.random() * 0.4 - 0.2;
-  return score;
-}
-
-function dab_classify(state, N) {
-  const moves = dab_legal(state, N);
-  const wins = [], safe = [], risky = [];
-  for (const m of moves) {
-    const next = dab_apply(state, m, N);
-    const gained = next.scores[state.turn] - state.scores[state.turn];
-    if (gained > 0) { wins.push(m); continue; }
-    let gifts = 0;
-    for (let r = 0; r < N; r++) for (let c = 0; c < N; c++)
-      if (!next.boxes[r][c] && dab_boxEdges(next.h, next.v, r, c) === 3) gifts++;
-    if (gifts > 0) risky.push(m); else safe.push(m);
-  }
-  return { wins, safe, risky };
-}
-
-function dab_minimax(state, N, mark, depth, alpha, beta) {
-  if (state.done) return (state.scores[mark] - state.scores[mark === "P1" ? "P2" : "P1"]) * 100;
-  if (depth === 0) return dab_heuristic(state, N, mark);
-  const moves = dab_legal(state, N);
-  const isMyTurn = state.turn === mark;
-  if (isMyTurn) {
-    let best = -Infinity;
-    for (const m of moves) {
-      const score = dab_minimax(dab_apply(state, m, N), N, mark, depth-1, alpha, beta);
-      if (score > best) best = score;
-      if (best > alpha) alpha = best;
-      if (alpha >= beta) break;
-    }
-    return best;
-  } else {
-    let best = Infinity;
-    for (const m of moves) {
-      const score = dab_minimax(dab_apply(state, m, N), N, mark, depth-1, alpha, beta);
-      if (score < best) best = score;
-      if (best < beta) beta = best;
-      if (alpha >= beta) break;
-    }
-    return best;
-  }
-}
-
-const DAB_BUDGET = { hard: 3000, impossible: 6000 };   // thinking time in ms
-
-function dab_bestAmong(scored) {
-  const best = Math.max(...scored.map(x => x.score));
-  return pick(scored.filter(x => x.score === best)).move;
-}
-
-function dab_getCpuMove(state, N, mark, difficulty) {
-  const moves = dab_legal(state, N);
-  if (!moves.length) return null;
-  if (difficulty === "easy") {
-    if (Math.random() < 0.5) return pick(moves);
-    const { wins } = dab_classify(state, N);
-    return pick(wins.length ? wins : moves);
-  }
-  if (difficulty === "medium") {
-    const { wins, safe, risky } = dab_classify(state, N);
-    if (wins.length) return pick(wins);
-    if (safe.length) return pick(safe);
-    return dab_bestAmong(risky.map(m => ({ move: m, score: dab_heuristic(dab_apply(state,m,N), N, mark) })));
-  }
-  const deadline = performance.now() + DAB_BUDGET[difficulty];
-  const { wins, safe, risky } = dab_classify(state, N);
-  if (wins.length) return dab_bestAmong(wins.map(m => ({ move: m, score: dab_minimax(dab_apply(state,m,N), N, mark, 1, -Infinity, Infinity) })));
-  const candidates = safe.length ? safe : risky;
-  let bestMove = dab_bestAmong(candidates.map(m => ({ move: m, score: dab_minimax(dab_apply(state,m,N), N, mark, 1, -Infinity, Infinity) })));
-  for (let depth = 2; depth <= 12; depth++) {
-    if (performance.now() >= deadline) break;
-    const scored = []; let timedOut = false;
-    for (const m of candidates) {
-      if (performance.now() >= deadline) { timedOut = true; break; }
-      scored.push({ move: m, score: dab_minimax(dab_apply(state,m,N), N, mark, depth, -Infinity, Infinity) });
-    }
-    if (!timedOut) bestMove = dab_bestAmong(scored);
-  }
-  return bestMove;
-}
-
 function DotsAndBoxes({ onBack }) {
-  const [N, setN] = useState(4);
   const [mode, setMode] = useState("vs-cpu");
   const [difficulty, setDifficulty] = useState("hard");
   const [gameState, setGameState] = useState(() => dab_makeState(4));
+  const N = gameState.v.length;
   const [hover, setHover] = useState(null);
   const [matchScores, setMatchScores] = useState({ P1: 0, P2: 0 });
-  const stateRef = useRef(gameState);
-  stateRef.current = gameState;
-
   const isCpuTurn = !gameState.done && (mode === "cpu-cpu" || (mode === "vs-cpu" && gameState.turn === "P2"));
 
   useEffect(() => {
     if (!isCpuTurn) return;
-    let live = true;   // a reset or exit can land after the timer has fired
-    const t = setTimeout(() => {
-      requestAnimationFrame(() => setTimeout(() => {
-        if (!live) return;
-        const s = stateRef.current;
-        const move = dab_getCpuMove(s, N, s.turn, difficulty);
-        if (move) setGameState(dab_apply(s, move, N));
-      }, 0));
-    }, 50);
-    return () => { live = false; clearTimeout(t); };
+    const play = move => { if (move) setGameState(dab_apply(gameState, move, N)); };
+    const worker = new Worker(new URL("./dab.worker.js", import.meta.url), { type: "module" });
+    worker.onmessage = e => play(e.data);
+    // A browser that can't start the worker still gets an opponent, just one that blocks the screen.
+    worker.onerror = () => { t = setTimeout(() => play(dab_getCpuMove(gameState, N, gameState.turn, difficulty)), 50); };
+    let t = setTimeout(() => worker.postMessage({ state: gameState, N, difficulty }), 50);
+    return () => { worker.terminate(); clearTimeout(t); };   // a reset or exit stops the thinking at once
   }, [gameState, isCpuTurn, N, difficulty, mode]);
 
   useEffect(() => {
@@ -952,7 +810,7 @@ function DotsAndBoxes({ onBack }) {
   }
 
   function newGame(n = N) { setGameState(dab_makeState(n)); setHover(null); }
-  function changeN(n) { setN(n); setMatchScores({ P1: 0, P2: 0 }); newGame(n); }
+  function changeN(n) { setMatchScores({ P1: 0, P2: 0 }); newGame(n); }
   function changeMode(m) { setMode(m); setMatchScores({ P1: 0, P2: 0 }); newGame(); }
 
   const [p1Label, p2Label] = PLAYER_LABELS[mode];
@@ -964,14 +822,15 @@ function DotsAndBoxes({ onBack }) {
   const at = i => DAB_MARGIN + i * DAB_CELL;
   const canPlay = !isCpuTurn && !gameState.done && mode !== "cpu-cpu";
   const half = DAB_CELL / 2;
+  const last = gameState.lastMove;
+  const edgeName = (type, r, c) => `${type === "h" ? "Horizontal" : "Vertical"} edge, row ${r + 1}, column ${c + 1}`;
 
   // One edge: a diamond tap target reaching the neighbouring cell centres (so targets tile the
   // board without overlapping and are as large as they can be), plus the visible line.
   function renderEdge(type, r, c) {
     const isH = type === "h";
     const owner = gameState[type][r][c], placed = !!owner;
-    const lm = gameState.lastMove;
-    const isLast = lm?.type === type && lm.r === r && lm.c === c;
+    const isLast = last?.type === type && last.r === r && last.c === c;
     const isHover = hover?.type === type && hover.r === r && hover.c === c;
     const canClick = !placed && canPlay;
     const x = at(c), y = at(r), inset = DAB_DOT_R + 2;
@@ -985,7 +844,7 @@ function DotsAndBoxes({ onBack }) {
       <g key={`${type}-${r}-${c}`}>
         <polygon points={target} fill="transparent" style={{ cursor: canClick ? "pointer" : "default" }}
           onMouseEnter={() => canClick && setHover({ type, r, c })} onMouseLeave={() => setHover(null)}
-          {...tapTarget(`${isH ? "Horizontal" : "Vertical"} edge, row ${r + 1}, column ${c + 1}, ${placed ? "drawn" : "open"}`, canClick, () => handleEdgeClick(type, r, c))} />
+          {...tapTarget(`${edgeName(type, r, c)}, ${placed ? "drawn" : "open"}`, canClick, () => handleEdgeClick(type, r, c))} />
         {/* Drawn edges keep their player's color and are solid; open ones are thin and dotted. */}
         <line {...line} strokeLinecap="round" style={{ pointerEvents: "none" }}
           stroke={placed ? dab_color(owner) : isHover ? dab_color(gameState.turn) : DAB_OPEN}
@@ -1007,6 +866,7 @@ function DotsAndBoxes({ onBack }) {
         <SegBar label="Grid size" options={DAB_SIZES} labels={{ 4: "4×4", 6: "6×6", 8: "8×8" }} value={N} onChange={changeN} theme={theme} />
       </>}
       status={isCpuTurn ? <Thinking /> : statusText} statusColor={isCpuTurn ? theme.dim : statusColor}
+      heard={last && `${gameState[last.type][last.r][last.c] === "P1" ? p1Label : p2Label} drew ${edgeName(last.type, last.r, last.c)}`}
       scores={[["P1", p1Label, DAB_P1], ["P2", p2Label, DAB_P2]].map(([key, label, color]) => (
         { label, value: gameState.scores[key], color, sub: `${matchScores[key]} won` }))}
       actions={<NewGameButton theme={theme} onClick={() => newGame()} over={gameState.done} />}
@@ -1235,9 +1095,11 @@ function go_getBestMoves(moves, N, color) {
     .sort((a, b) => b.score - a.score);
 }
 
+// Enough stones down that passing can make sense.
+const go_developed = (board, N) => board.flat().filter(Boolean).length >= N * 2;
+
 function go_shouldPass(board, N, color) {
-  const totalStones = board.flat().filter(v => v !== GO_EMPTY).length;
-  if (totalStones < N * 2) return false;
+  if (!go_developed(board, N)) return false;
   const visited = Array(N).fill(null).map(() => Array(N).fill(false));
   for (let r = 0; r < N; r++) {
     for (let c = 0; c < N; c++) {
@@ -1266,6 +1128,9 @@ function go_getCpuMove(board, N, color, history, difficulty) {
   if (!moves.length || (!caps.length && go_shouldPass(board, N, color))) return null;
   const safe = moves.filter(m =>
     go_getGroup(m.board, m.r, m.c, N).liberties.size !== 1 && !go_isOwnTerritory(board, m.r, m.c, color, N));
+  const escapes = go_findAtariEscapes(board, N, color, history);
+  // Nothing left but wasted stones: pass rather than fill in its own territory.
+  if (!safe.length && !caps.length && !escapes.length && go_developed(board, N)) return null;
   const pool = safe.length ? safe : moves;
   if (difficulty === "easy") return pick(pool);
   const hard = difficulty === "hard";
@@ -1273,7 +1138,6 @@ function go_getCpuMove(board, N, color, history, difficulty) {
     const most = Math.max(...caps.map(m => m.captured));
     return pick(hard ? caps.filter(m => m.captured === most) : caps);
   }
-  const escapes = go_findAtariEscapes(board, N, color, history);
   if (escapes.length && !hard) return pick(escapes);
   return pick(go_getBestMoves(escapes.length ? escapes : pool, N, color).slice(0, hard ? 2 : 3));
 }
@@ -1295,10 +1159,10 @@ function go_makeGameState(N) {
 }
 
 function GoGame({ onBack }) {
-  const [N, setN] = useState(9);
   const [mode, setMode] = useState("vs-cpu");
   const [difficulty, setDifficulty] = useState("hard");
   const [gs, setGs] = useState(() => go_makeGameState(9));
+  const N = gs.board.length;
   const [hover, setHover] = useState(null);
   const [matchScores, setMatchScores] = useState({ B: 0, W: 0 });
   const gsRef = useRef(gs);
@@ -1364,14 +1228,17 @@ function GoGame({ onBack }) {
     applyPlayerMove(gs, { r, c });
   }
 
+  // A double-tap on Pass must not pass for both players and end the game.
+  const movedAt = useRef(0);
+  useLayoutEffect(() => { movedAt.current = performance.now(); }, [gs]);
   function handlePass() {
-    if (isCpuTurn || gs.done || mode === "cpu-cpu") return;
+    if (performance.now() - movedAt.current < 400 || isCpuTurn || gs.done || mode === "cpu-cpu") return;
     applyPlayerMove(gs, null);
   }
 
   // Clearing the hover matters: a point that exists on 9×9 may not exist on the next board.
   function newGame(n = N) { setGs(go_makeGameState(n)); setHover(null); }
-  function changeN(n) { setN(n); setMatchScores({ B: 0, W: 0 }); newGame(n); }
+  function changeN(n) { setMatchScores({ B: 0, W: 0 }); newGame(n); }
   function changeMode(m) { setMode(m); setMatchScores({ B: 0, W: 0 }); newGame(); }
 
   const [bLabel, wLabel] = PLAYER_LABELS[mode];
@@ -1418,6 +1285,7 @@ function GoGame({ onBack }) {
         <SegBar label="Board size" options={GO_SIZES} labels={{ 5: "5×5", 7: "7×7", 9: "9×9" }} value={N} onChange={changeN} theme={theme} />
       </>}
       status={<span style={{ fontSize: 15 }}>{isCpuTurn ? <Thinking /> : statusText}</span>} statusColor={isCpuTurn ? theme.dim : statusColor}
+      heard={gs.lastMove?.color && `${gs.lastMove.color === GO_BLACK ? "Black" : "White"} at row ${gs.lastMove.r + 1}, column ${gs.lastMove.c + 1}`}
       scores={[
         { label: bLabel, value: tally("B"), color: theme.fg, swatch: stone(GO_B_COLOR), sub: tallyNote("B") },
         { label: wLabel, value: tally("W"), color: theme.fg, swatch: stone(GO_W_COLOR), sub: tallyNote("W") },
@@ -1607,14 +1475,14 @@ const WOPR_BOMBER_BASES = {
 };
 
 // Submarines patrol the open ocean, within reach of the other side. Each game picks a random station
-// inside the zone, and the globe draws the boat circling it, so keep zones 3° clear of land.
+// inside the zone, and the globe draws the boat circling it, so keep that whole loop at sea.
 // Real patrol areas were secret; these are plausible waters, not records.
 // `route` is the sea lane a sub takes to its firing point off the enemy coast, as [lat, lon].
 // It is for show: odds come from the patrol station, where the order was given.
 const WOPR_SUB_ZONES = {
   us: [
     { name: "NORTH ATLANTIC", lat: [50, 55], lon: [-36, -26],   route: [[60, -16], [69, 5], [72.5, 22], [71, 38]] },
-    { name: "MEDITERRANEAN",  lat: [35, 35.8], lon: [17.8, 18.4], route: [[35.7, 23], [37.4, 24.8], [39.8, 25.4], [40.7, 27.8], [41.5, 29.3], [43.8, 33.5]] },
+    { name: "MEDITERRANEAN",  lat: [34.6, 35], lon: [18, 18.6], route: [[35.7, 23], [37.4, 24.8], [39.8, 25.4], [40.7, 27.8], [41.5, 29.3], [43.8, 33.5]] },
     { name: "NORTH PACIFIC",  lat: [40, 46], lon: [165, 176],   route: [[50.5, 161]] },
   ],
   ru: [
@@ -1877,7 +1745,7 @@ function wopr_pickIntercepts(state, side, personality, difficulty, incomingLaunc
     p.intercept === "low"    ? 1 :
     p.intercept === "rand"   ? (1 + Math.floor(Math.random() * 3)) : 1;
 
-  // Easy/medium chance of mistakes — sometimes intercept low-value targets first
+  // Easy makes mistakes: sometimes it covers the least valuable targets first
   if (difficulty === "easy" && Math.random() < 0.4) {
     allMissiles.reverse();
   }
@@ -1888,8 +1756,8 @@ function wopr_pickIntercepts(state, side, personality, difficulty, incomingLaunc
     const stack = Math.min(maxStack, totalUsable);
     let assigned = 0;
     while (assigned < stack && totalUsable > 0) {
-      // Find best city: prefer same-region (90% chance), with available interceptor
-      let pool = cities.filter(c => c.available > 0);
+      // Same region first, for the better odds.
+      const pool = cities.filter(c => c.available > 0);
       if (pool.length === 0) break;
       const sameRegion = pool.filter(c => c.region === (m.target?.region || ""));
       const candidate = sameRegion.length ? sameRegion[0] : pool[0];
@@ -2012,7 +1880,6 @@ function wopr_resolveRound(state) {
   s.selectedSilo = null;
   s.selectedInterceptCity = null;
 
-  s.round++;
   s.log = [...s.log, ...log];
 
   // Step 6: end conditions
@@ -2034,6 +1901,7 @@ function wopr_resolveRound(state) {
     s.log.push("", s.outcome.title, s.outcome.quote, `▸ TOTAL CASUALTIES: ${losses}M`);
   } else {
     s.phase = "us_launch";
+    s.round++;
     s.log.push(`▸ ROUND ${s.round} — USA LAUNCH ORDERS`);
   }
   return s;
@@ -2320,7 +2188,7 @@ function WOPR({ onBack }) {
   });
 
   function confirmPhase() {
-    setState(s => wopr_advance(s, ...(launching ? wopr_launchReport(s)
+    setState(s => s.phase !== phase ? s : wopr_advance(s, ...(launching ? wopr_launchReport(s)
       : [`▸ ${WOPR_SIDES[aSide].label} ASSIGNS ${wopr_plural(s[`${aSide}Intercepts`].length, "INTERCEPTOR")}`])));
   }
 
@@ -2521,12 +2389,13 @@ function WOPR({ onBack }) {
     );
   }
 
+  const quiet = phase === "resolve" && !state.usLaunches.length && !state.ruLaunches.length;
   const newSimulation = () => setState(wopr_initState());
   const primary = phase === "intro" ? [<><TrefoilIcon />Initiate Simulation</>, startGame]
     : phase === "gameover" ? [<><ReplayIcon active />New Simulation</>, newSimulation]
     : launching ? [ownLaunches.length ? `✓ Launch ${ownLaunches.length}` : "Hold Fire", confirmPhase]
     : intercepting ? ["✓ Confirm Intercepts", confirmPhase]
-    : battle?.script ? ["Skip ▸▸", () => setState(battle.next)] : null;
+    : battle?.script ? ["Skip ▸▸", () => setState(battle.next)] : ["Stand By"];
 
   // ── Render ──────────────────────────────────────────────────────────────────
   const topBar = <TopBar onBack={onBack} onHelp={() => setShowHelp(true)} theme={theme} />;
@@ -2537,7 +2406,7 @@ function WOPR({ onBack }) {
     }}>
       {!wide && <div style={{ padding: "max(8px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left))" }}>{topBar}</div>}
 
-      <div style={{ flex: "1 1 0", minWidth: 0, minHeight: 0, position: "relative", overflow: "hidden", userSelect: "none", WebkitUserSelect: "none" }}>
+      <div tabIndex={-1} style={{ flex: "1 1 0", minWidth: 0, minHeight: 0, position: "relative", overflow: "hidden", userSelect: "none", WebkitUserSelect: "none" }}>
         <Globe sites={sites} arcs={arcs} view={view} onPick={handlePick}
           battle={phase === "intro" ? WOPR_DEMO : battle?.script || null} loop={phase === "intro"}
           label="Globe showing the United States, the Soviet Union and missiles in flight. Every action is also available as a button in the panel." />
@@ -2549,7 +2418,8 @@ function WOPR({ onBack }) {
             paddingTop: wide ? "max(10px, env(safe-area-inset-top))" : 8, paddingLeft: "max(12px, env(safe-area-inset-left))",
             background: "linear-gradient(rgba(0,9,0,0.85), transparent)" }}>
             <div aria-live="polite" style={{ fontSize: 13, color: WOPR_C.hot, letterSpacing: "0.08em", fontWeight: "bold", textShadow: `0 0 6px ${WOPR_C.hot}` }}>
-              <span style={{ color: WOPR_C.mid }}>R{state.round} </span>{phaseTitle}
+              <span style={{ color: WOPR_C.mid }}>R{state.round} </span>{quiet ? "ALL QUIET" : phaseTitle}
+              {state.outcome && <span className="vh">. {state.outcome.title}</span>}
             </div>
             <WOPR_DefconBar level={state.defcon} />
           </div>
@@ -2605,7 +2475,8 @@ function WOPR({ onBack }) {
             </div>
           </>}
         </div>
-        {primary && <ActionButton theme={theme} solid onClick={() => { if (performance.now() - phaseAt.current > 400) primary[1](); }} style={{ width: "100%", maxWidth: 720, margin: "0 auto", flexShrink: 0 }}>{primary[0]}</ActionButton>}
+        {/* Always here, even with nothing to do, so it never drops keyboard focus. */}
+        <ActionButton theme={theme} solid={!!primary[1]} idle={!primary[1]} onClick={() => { if (performance.now() - phaseAt.current > 400) primary[1]?.(); }} style={{ width: "100%", maxWidth: 720, margin: "0 auto", flexShrink: 0 }}>{primary[0]}</ActionButton>
       </div>
       {showHelp && <WOPR_HelpModal onClose={() => setShowHelp(false)} />}
     </div>

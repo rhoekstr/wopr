@@ -4,7 +4,7 @@ A mobile-first React app hosting five turn-based strategy games on a single menu
 
 - **Live**: https://wopr.awrylabs.com
 - **Repo**: https://github.com/rhoekstr/wopr
-- **Stack**: React 18 + Vite 5, zero non-React dependencies
+- **Stack**: React 18 + Vite 6, zero non-React dependencies
 
 This document describes the project as built. It supersedes the original PRD.
 
@@ -16,15 +16,18 @@ This document describes the project as built. It supersedes the original PRD.
 wopr/
 ├── .github/workflows/deploy.yml   # GitHub Actions → GitHub Pages
 ├── public/
-│   └── CNAME                       # contains "wopr.awrylabs.com"
+│   ├── CNAME                       # contains "wopr.awrylabs.com"
+│   └── icon.svg                    # browser tab icon
 ├── src/
 │   ├── games.jsx                   # all game logic + UI, shared shell, menu
+│   ├── dab.js                      # Dots & Boxes rules and CPU player (no React)
+│   ├── dab.worker.js               # runs that CPU player off the main thread
 │   ├── globe.jsx                   # canvas globe renderer for the war game (no game rules)
 │   ├── icons.jsx                   # animated SVG icons (game cards, setup bars, buttons, field manual)
 │   ├── geo.js                      # generated coastline data (Natural Earth, public domain)
-│   └── main.jsx                    # React entry; mounts <IconStyles /> and <GameRoom />
+│   └── main.jsx                    # React entry; mounts <IconStyles /> and <GameRoom />; a crash shows a way back to the menu
 ├── index.html
-├── package.json                    # React 18, Vite 5, no other deps
+├── package.json                    # React 18, Vite 6, no other deps
 ├── package-lock.json               # tracked for reproducible installs
 ├── vite.config.js                  # base: "/" (custom domain)
 ├── REFERENCE.md                    # this file
@@ -33,7 +36,7 @@ wopr/
 └── .gitignore                      # ignores node_modules/, dist/, .claude/, .vscode/, .idea/, .DS_Store
 ```
 
-Games stay in one module (`src/games.jsx`) on purpose: easy to grep, no cross-file plumbing. The globe is the exception. Its renderer knows nothing about the rules, and its coastline data is generated, so each has its own file. The icons are pure artwork with no game state, so they do too.
+Games stay in one module (`src/games.jsx`) on purpose: easy to grep, no cross-file plumbing. The globe is the exception. Its renderer knows nothing about the rules, and its coastline data is generated, so each has its own file. The icons are pure artwork with no game state, so they do too. Dots & Boxes' rules are separate because its CPU runs in a Web Worker, which can't load React components.
 
 Editor-local config (`.claude/`, `.vscode/`, `.idea/`) is gitignored — keep your dev tooling preferences local.
 
@@ -42,7 +45,7 @@ Editor-local config (`.claude/`, `.vscode/`, `.idea/`) is gitignored — keep yo
 | Field | Value |
 |---|---|
 | Framework | React 18 with hooks (`useState`, `useEffect`, `useLayoutEffect`, `useRef`, `useMemo`) |
-| Build | Vite 5 + `@vitejs/plugin-react` |
+| Build | Vite 6 + `@vitejs/plugin-react` |
 | Styling | **Inline styles only** — no Tailwind, no CSS files, no CSS modules. The one exception is icon motion: `src/icons.jsx` generates its own keyframes (§4.7). `index.html` holds a few global rules inline styles can't express (hover, focus ring, touch behavior) |
 | Rendering | SVG for the four board games, 2D canvas for the war game globe, HTML for menus and chrome |
 | Dependencies | `react`, `react-dom` only — no game/animation libraries |
@@ -77,7 +80,7 @@ Every screen works from a 320px phone to a desktop monitor, in either orientatio
 - Heights use `100dvh`, and `safePad()` keeps content clear of notches and home indicators.
 - Controls are at least 34px tall.
 
-**Keyboard and screen readers.** Every cell, column, edge and point on the four boards gets its props from `tapTarget()`: Tab reaches it, Enter or Space plays it, and its label says what is there. Use it for any new board. The war game's canvas can't do this, so its panel carries the same actions (§9.1). Changing screens moves focus to the new screen's first button.
+**Keyboard and screen readers.** Every cell, column, edge and point on the four boards gets its props from `tapTarget()`: Tab reaches it, Enter or Space plays it, and its label says what is there. Use it for any new board. The war game's canvas can't do this, so its panel carries the same actions (§9.1). Changing screens moves focus to the new screen's first button, and closing the ending card moves it to the board. `GameShell` reads out each move from its `heard` prop.
 
 ### 4.2 Typography
 
@@ -171,7 +174,7 @@ Move ordering: center column first (`[3,2,4,1,5,0,6]`) — faster cutoffs.
 
 A falling piece only lands on the board it was dropped on: resetting, changing mode or leaving cancels the drop.
 
-The AI prefers any non-losing move; among non-losers it picks the one with the highest leaf-counted win rate (random tiebreak). This avoids both blunders and overly drawish play.
+The AI prefers any non-losing move; if it can see a forced win it always plays one. Among equals it picks the highest leaf-counted win rate (random tiebreak). This avoids both blunders and overly drawish play.
 
 Function namespace: `c4*` (`c4Apply`, `c4GetBestCol`, `c4Evaluate`).
 
@@ -194,7 +197,7 @@ Drawn edges are thick, solid and keep their player's color; the latest has a whi
 - **Medium** — Classify moves into wins / safe / risky (don't give opponent a chain). Plays wins, then safe randomly, then least-bad heuristic risky.
 - **Hard / Impossible** — Iterative deepening alpha-beta minimax with a heuristic evaluator. Time budget: 3000ms / 6000ms respectively. Heuristic: score difference × 100 + chain-prediction penalties + early-game centrality.
 
-Note: Hard/Impossible AI blocks the main thread during its budget — a "Thinking…" indicator appears in the UI. A Web Worker would fix this; deferred as accepted limitation given the small budget.
+The rules and AI live in `src/dab.js`. The CPU thinks in a Web Worker (`src/dab.worker.js`), so the screen stays live and leaving or resetting stops it at once. The time budget is checked at every position searched, and the deepest search that finished decides the move. A browser that can't start the worker runs the same AI on the page.
 
 Function namespace: `dab_*` (`dab_apply`, `dab_minimax`, `dab_classify`).
 
@@ -216,7 +219,9 @@ Three board sizes (5×5, 7×7, 9×9). Three difficulty levels (Easy / Medium / H
 - **Medium** — Captures > atari escapes > top-3 heuristic-ranked safe moves.
 - **Hard** — Best capture (max stones taken) > one of the top-2 atari escapes > one of the top-2 ranked moves. Heuristic combines centrality, group liberties, and territory estimate.
 
-The AI passes when there are no captures available, the board has enough stones (N×2 minimum), and all empty regions are cleanly territorial (only touching one color).
+The AI passes when there are no captures available, the board has enough stones (N×2 minimum), and all empty regions are cleanly territorial (only touching one color). It also passes when every move left would waste a stone or fill its own territory.
+
+Pass ignores taps within 400ms of the last move, so a double-tap can't end a two-player game.
 
 During play the scoreboard shows the stones each side has captured. They don't affect the score.
 
@@ -377,8 +382,8 @@ Order of operations in `wopr_resolveRound`:
 2. **Silos** (`wopr_silosHit`). A silo is destroyed only by a shot that gets through, and **a silo that is hit fires nothing that round**. Its missiles never leave, so they hit nothing and cost the defender no interceptors. When silos on both sides target each other, a coin flip decides whose missiles land first.
 3. **Everything that got off the ground plays out.** Interceptors used are spent, launchers are flagged `launched: true`, and shots that get through destroy cities (50–90% population casualties).
 4. **DEFCON adjustment** — see §9.12.
-5. **Clear queues**, increment round.
-6. **End condition check** — see §9.13.
+5. **Clear queues.**
+6. **End condition check** — see §9.13. If the game goes on, the round number goes up.
 
 `wopr_resolveRound` also records each shot that flew and its outcome (`hit`, `intercepted`, `shotdown`) in `state.strikes`. The UI resolves the round first, animates from that record with shots at silos going first, then commits the new state.
 
@@ -416,7 +421,7 @@ A "?" button in the top bar opens a Field Manual, with animated unit icons, cove
 | Mutual annihilation | 4% |
 | Stalemate | 25% |
 
-Average game: 5.6 rounds, 18M casualties across both sides, 5.7 of 10 US cities surviving. Before hit silos lost their missiles, 31% of games had a winner and 15% were stalemates: silencing silos means fewer warheads arrive.
+Average game: 5.6 rounds, 16M casualties across both sides, 5.5 of 10 US cities surviving. Before hit silos lost their missiles, 31% of games had a winner and 15% were stalemates: silencing silos means fewer warheads arrive.
 
 ### 9.16 WOPR namespace
 
@@ -436,7 +441,6 @@ Pushes to `main` trigger `.github/workflows/deploy.yml`, which builds and publis
 ## 11. Accepted limitations / future work
 
 - **Typewriter effect on end-state quotes** — quotes appear all at once; would feel more WarGames-y per character.
-- **Web Worker for DaB AI** — Hard/Impossible block the main thread during their thinking budget. Acceptable for now.
 - **GTW replay** — per-city `bias` is randomized but not seeded for replay determinism.
 - **Sound effects / music** — not in scope.
 - **Persistence** — no localStorage; each visit is fresh.
