@@ -18,6 +18,7 @@ wopr/
 ├── public/
 │   ├── CNAME                       # contains "wopr.awrylabs.com"
 │   ├── icon.svg                    # browser tab icon
+│   ├── apple-touch-icon.png        # 180×180 home-screen icon, the tab icon with square corners
 │   └── share.png                   # 1200×630 link-preview picture (the og: tags in index.html point at it)
 ├── src/
 │   ├── games.jsx                   # all game logic + UI, shared shell, menu

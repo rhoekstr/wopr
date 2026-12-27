@@ -2,7 +2,7 @@
 
 Mobile-first React app hosting five turn-based strategy games on a single menu: Tic-Tac-Toe, Connect Four, Dots & Boxes, Go, and Global Thermonuclear War. WarGames (1983) themed.
 
-Live: https://wopr.awrylabs.com
+Live: https://wopr.awrylabs.com · [Project page](https://awrylabs.com/wopr.html) · by [awryLabs](https://awrylabs.com/)
 
 ## Develop
 
