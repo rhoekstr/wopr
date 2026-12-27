@@ -6,7 +6,7 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <meta name="theme-color" content="#0a0a0a" />
     <meta name="description" content="Play Tic-Tac-Toe, Connect Four, Dots &amp; Boxes, Go and Global Thermonuclear War in your browser. Free, no tracking. Themed on the 1983 film WarGames." />
-    <title>WOPR: five strategy games to play in your browser</title>
+    <title>WOPR: Thermonuclear War, Tic-Tac-Toe, Go, Connect Four, Dots &amp; Boxes</title>
     <link rel="canonical" href="https://wopr.awrylabs.com/" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <!-- Link previews. Crawlers don't run scripts and need full addresses, so these live here. -->
@@ -61,15 +61,14 @@
       @media (hover: hover) { button:not(:disabled):hover, a:hover { filter: brightness(1.3); } }
       .vh { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
       .boot { max-width: 32em; margin: 0 auto; padding: 24px 20px; line-height: 1.6; text-align: center; }
-      .boot a { color: #00ff41; }
     </style>
   </head>
   <body>
     <h1 class="vh">WOPR — Five Strategy Games</h1>
     <div id="root">
-      <!-- Read by crawlers and seen for a moment while loading. React replaces it. -->
-      <p class="boot">WOPR is five turn-based strategy games you play in your browser: Tic-Tac-Toe, Connect Four, Dots &amp; Boxes, Go and Global Thermonuclear War. By <a href="https://awrylabs.com/">awryLabs</a>.</p>
-      <noscript><p class="boot">These games need JavaScript to run.</p></noscript>
+      <!-- For crawlers that don't run scripts. Hidden from view so nothing flashes, and React replaces it. -->
+      <p class="vh">WOPR is a free set of five turn-based strategy games that run in your browser: Tic-Tac-Toe, Connect Four, Dots &amp; Boxes, Go and Global Thermonuclear War. By <a href="https://awrylabs.com/" tabindex="-1">awryLabs</a>.</p>
+      <noscript><p class="boot">WOPR is free and runs in your browser. Its five games, Tic-Tac-Toe, Connect Four, Dots &amp; Boxes, Go and Global Thermonuclear War, need JavaScript turned on.</p></noscript>
     </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
