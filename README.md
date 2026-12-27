@@ -23,3 +23,5 @@ npm run preview
 Pushes to `main` build via GitHub Actions and publish to GitHub Pages. Custom domain `wopr.awrylabs.com` is bound via the `public/CNAME` file (which Vite copies to `dist/`) plus a Cloudflare DNS `CNAME wopr → rhoekstr.github.io`.
 
 See [REFERENCE.md](./REFERENCE.md) for the full architecture and gameplay spec.
+
+The code is [MIT-licensed](./LICENSE); the coastlines in `src/geo.js` come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) and are public domain.
