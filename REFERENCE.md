@@ -17,7 +17,8 @@ wopr/
 ├── .github/workflows/deploy.yml   # GitHub Actions → GitHub Pages
 ├── public/
 │   ├── CNAME                       # contains "wopr.awrylabs.com"
-│   └── icon.svg                    # browser tab icon
+│   ├── icon.svg                    # browser tab icon
+│   └── share.png                   # 1200×630 link-preview picture (the og: tags in index.html point at it)
 ├── src/
 │   ├── games.jsx                   # all game logic + UI, shared shell, menu
 │   ├── dab.js                      # Dots & Boxes rules and CPU player (no React)
