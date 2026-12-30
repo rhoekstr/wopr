@@ -1,4 +1,4 @@
 # Ignored files that Claude Code copies into a new worktree
 CLAUDE.md
 CLAUDE.local.md
-.claude/
+.claude/launch.json
