@@ -35,6 +35,7 @@ wopr/
 ├── REFERENCE.md                    # this file
 ├── CLAUDE.md                       # agent guide: orientation, build, conventions
 ├── README.md
+├── CONTRIBUTING.md                 # how to build, the conventions, what a pull request should say
 └── .gitignore                      # ignores node_modules/, dist/, .claude/, .vscode/, .idea/, .DS_Store
 ```
 
