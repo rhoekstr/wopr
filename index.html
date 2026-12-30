@@ -7,12 +7,13 @@
     <meta name="theme-color" content="#0a0a0a" />
     <meta name="description" content="Play Tic-Tac-Toe, Connect Four, Dots &amp; Boxes, Go and Global Thermonuclear War in your browser. Free, no tracking. Themed on the 1983 film WarGames." />
     <title>WOPR: Thermonuclear War, Tic-Tac-Toe, Go, Connect Four, Dots &amp; Boxes</title>
-    <link rel="canonical" href="https://wopr.awrylabs.com/" />
+    <!-- The main address is added by script, and there is no og:url tag, on purpose. Link previews run no scripts,
+         so they keep the address that was shared (a ?game= link). Search engines run the script and see one page. -->
+    <script>document.head.insertAdjacentHTML("beforeend", '<link rel="canonical" href="https://wopr.awrylabs.com/" />');</script>
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <!-- Link previews. Crawlers don't run scripts and need full addresses, so these live here. -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="awryLabs" />
-    <meta property="og:url" content="https://wopr.awrylabs.com/" />
     <meta property="og:title" content="WOPR: Shall we play a game?" />
     <meta property="og:description" content="Five strategy games in your browser: Tic-Tac-Toe, Connect Four, Dots &amp; Boxes, Go and Global Thermonuclear War. No tracking." />
     <meta property="og:image" content="https://wopr.awrylabs.com/share.png" />

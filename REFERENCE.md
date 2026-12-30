@@ -69,6 +69,20 @@ GameRoom (default export, root router)
 
 `GameRoom` keeps a single `screen` state (`"menu" | "ttt" | "c4" | "dab" | "go" | "wopr"`) and renders the matching component, passing `onBack` to return to the menu.
 
+**Game links.** The screen follows the address, so each game can be linked to (the names are `GAME_LINKS` in `games.jsx`):
+
+| Address | Opens |
+|---|---|
+| `/?game=tic-tac-toe` | Tic-Tac-Toe |
+| `/?game=connect-four` | Connect Four |
+| `/?game=dots-and-boxes` | Dots & Boxes |
+| `/?game=go` | Go |
+| `/?game=war` | Global Thermonuclear War |
+
+A missing or unknown name opens the menu. Picking a game adds one history entry, so the browser's Back button returns to the menu; the "← Menu" button steps back over that same entry. Someone who arrives by a game link has no menu entry behind them: "← Menu" shows the menu in place, and Back leaves the site. A link opens a new game, not a saved one.
+
+Every address shows the same preview picture and text. `index.html` has no `og:url` tag and adds its canonical link by script, so that sites building a link preview (which run no scripts) don't swap a game link for the home page. Don't add either back as a plain tag.
+
 ## 4. Shared design language
 
 ### 4.1 Responsive layout

@@ -2563,8 +2563,43 @@ function Menu({ onSelect }) {
   );
 }
 
+// Each game has its own address (?game=go), so a link can open it and Back returns to the menu.
+const GAME_LINKS = { ttt: "tic-tac-toe", c4: "connect-four", dab: "dots-and-boxes", go: "go", wopr: "war" };
+
+function screenFromAddress() {
+  const name = new URLSearchParams(window.location.search).get("game")?.toLowerCase();
+  return Object.keys(GAME_LINKS).find(id => GAME_LINKS[id] === name) ?? "menu";
+}
+
+function addressFor(screen) {
+  const url = new URL(window.location.href);
+  if (screen === "menu") url.searchParams.delete("game");
+  else url.searchParams.set("game", GAME_LINKS[screen]);
+  return url;
+}
+
 export default function GameRoom() {
-  const [screen, setScreen] = useState("menu");
+  const [screen, setScreen] = useState(screenFromAddress);
+
+  // The browser's Back and Forward buttons change the address; follow it.
+  useEffect(() => {
+    const follow = () => setScreen(screenFromAddress());
+    window.addEventListener("popstate", follow);
+    return () => window.removeEventListener("popstate", follow);
+  }, []);
+
+  // overMenu marks a history entry that has the menu directly behind it.
+  const openGame = id => {
+    window.history.pushState({ overMenu: true }, "", addressFor(id));
+    setScreen(id);
+  };
+  // Step back to that menu entry when there is one, so history doesn't pile up.
+  // Someone who arrived by a game link has none, and keeps Back for leaving the site.
+  const toMenu = () => {
+    if (window.history.state?.overMenu) window.history.back();
+    else window.history.replaceState(null, "", addressFor("menu"));
+    setScreen("menu");
+  };
 
   // Swapping screens removes whatever had focus, so hand it to the new screen's first button.
   const shown = useRef(screen);
@@ -2574,10 +2609,10 @@ export default function GameRoom() {
     document.querySelector("#root button")?.focus();
   }, [screen]);
 
-  if (screen === "ttt")  return <TicTacToe    onBack={() => setScreen("menu")} />;
-  if (screen === "c4")   return <Connect4     onBack={() => setScreen("menu")} />;
-  if (screen === "dab")  return <DotsAndBoxes onBack={() => setScreen("menu")} />;
-  if (screen === "go")   return <GoGame       onBack={() => setScreen("menu")} />;
-  if (screen === "wopr") return <WOPR         onBack={() => setScreen("menu")} />;
-  return <Menu onSelect={setScreen} />;
+  if (screen === "ttt")  return <TicTacToe    onBack={toMenu} />;
+  if (screen === "c4")   return <Connect4     onBack={toMenu} />;
+  if (screen === "dab")  return <DotsAndBoxes onBack={toMenu} />;
+  if (screen === "go")   return <GoGame       onBack={toMenu} />;
+  if (screen === "wopr") return <WOPR         onBack={toMenu} />;
+  return <Menu onSelect={openGame} />;
 }

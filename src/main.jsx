@@ -12,7 +12,10 @@ class CrashGuard extends Component {
     return (
       <div role="alert" style={{ minHeight: "100dvh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 20, padding: 20, textAlign: "center" }}>
         <div>WOPR HIT AN ERROR. THE GAME IN PROGRESS WAS LOST.</div>
-        <button autoFocus onClick={() => this.setState({ crashed: false })} style={{
+        <button autoFocus onClick={() => {
+          window.history.replaceState(null, "", window.location.pathname);  // or the same game would open again
+          this.setState({ crashed: false });
+        }} style={{
           minHeight: 44, padding: "0 20px", background: "#00ff41", color: "#000900", border: 0, borderRadius: 3, font: "bold 14px 'Courier New', monospace", cursor: "pointer",
         }}>BACK TO MENU</button>
       </div>
