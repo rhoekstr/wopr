@@ -9,3 +9,8 @@ dist-ssr
 .claude
 .vscode
 .idea
+
+# Agent instructions, kept on each maintainer's own machine
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md

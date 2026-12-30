@@ -33,10 +33,9 @@ wopr/
 ├── package-lock.json               # tracked for reproducible installs
 ├── vite.config.js                  # base: "/" (custom domain)
 ├── REFERENCE.md                    # this file
-├── CLAUDE.md                       # agent guide: orientation, build, conventions
 ├── README.md
 ├── CONTRIBUTING.md                 # how to build, the conventions, what a pull request should say
-└── .gitignore                      # ignores node_modules/, dist/, .claude/, .vscode/, .idea/, .DS_Store
+└── .gitignore                      # ignores node_modules/, dist/, .claude/, .vscode/, .idea/, .DS_Store, agent instruction files
 ```
 
 Games stay in one module (`src/games.jsx`) on purpose: easy to grep, no cross-file plumbing. The globe is the exception. Its renderer knows nothing about the rules, and its coastline data is generated, so each has its own file. The icons are pure artwork with no game state, so they do too. Dots & Boxes' rules are separate because its CPU runs in a Web Worker, which can't load React components.
