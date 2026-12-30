@@ -62,14 +62,15 @@
       @media (hover: hover) { button:not(:disabled):hover, a:hover { filter: brightness(1.3); } }
       .vh { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0; }
       .boot { max-width: 32em; margin: 0 auto; padding: 24px 20px; line-height: 1.6; text-align: center; }
+      .boot a { color: inherit; }
     </style>
   </head>
   <body>
     <h1 class="vh">WOPR — Five Strategy Games</h1>
     <div id="root">
       <!-- For crawlers that don't run scripts. Hidden from view so nothing flashes, and React replaces it. -->
-      <p class="vh">WOPR is a free set of five turn-based strategy games that run in your browser: Tic-Tac-Toe, Connect Four, Dots &amp; Boxes, Go and Global Thermonuclear War. By <a href="https://awrylabs.com/" tabindex="-1">awryLabs</a>.</p>
-      <noscript><p class="boot">WOPR is free and runs in your browser. Its five games, Tic-Tac-Toe, Connect Four, Dots &amp; Boxes, Go and Global Thermonuclear War, need JavaScript turned on.</p></noscript>
+      <p class="vh">WOPR is a free set of five turn-based strategy games that run in your browser: Tic-Tac-Toe, Connect Four, Dots &amp; Boxes, Go and Global Thermonuclear War. By <a href="https://awrylabs.com/" tabindex="-1">awryLabs</a>. <a href="https://awrylabs.com/wopr.html" tabindex="-1">About WOPR</a></p>
+      <noscript><p class="boot">WOPR is free and runs in your browser. Its five games, Tic-Tac-Toe, Connect Four, Dots &amp; Boxes, Go and Global Thermonuclear War, need JavaScript turned on. <a href="https://awrylabs.com/wopr.html">About WOPR</a></p></noscript>
     </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
