@@ -40,3 +40,12 @@ update it in the same change.
 - **CLAUDE.md** (this) — orientation, build/deploy, conventions.
 - **README.md** — short front door.
 - **REFERENCE.md** — full architecture + gameplay spec (source of truth; keep current with game changes).
+
+## After every push
+Tell the "awrylabs" session, which keeps awrylabs.com (folder `awrylabs.github.io`), what changed: anything new
+people can do or see, a changed look, a changed status, a change in what is saved or contacted, or a claim that is no
+longer true. Don't edit that site yourself. If the push changes nothing for it, say so in one line.
+
+That session is also the expert on how people and AI models find and use our public repositories: search, GitHub
+descriptions and topics, and documentation that a model can follow. Its standard is `AGENT-DOCS.md` in the same
+folder. Ask it before you restructure the README, and consider its advice.
