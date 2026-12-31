@@ -11,7 +11,7 @@ class CrashGuard extends Component {
     if (!this.state.crashed) return this.props.children;
     return (
       <div role="alert" style={{ minHeight: "100dvh", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 20, padding: 20, textAlign: "center" }}>
-        <div>WOPR HIT AN ERROR. THE GAME IN PROGRESS WAS LOST.</div>
+        <div>WOPR HIT AN ERROR. START A NEW GAME FROM THE MENU.</div>
         <button autoFocus onClick={() => {
           window.history.replaceState(null, "", window.location.pathname);  // or the same game would open again
           this.setState({ crashed: false });

@@ -24,4 +24,4 @@ Pushes to `main` build via GitHub Actions and publish to GitHub Pages. Custom do
 
 See [REFERENCE.md](./REFERENCE.md) for the full architecture and gameplay spec, and [CONTRIBUTING.md](./CONTRIBUTING.md) to propose a change.
 
-The code is [MIT-licensed](./LICENSE); the coastlines in `src/geo.js` come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) and are public domain. The MIT license doesn't cover the lines and names from the film *WarGames*, which belong to their owners.
+The code is [MIT-licensed](./LICENSE), except the lines and names from the film *WarGames*, which belong to their owners. The coastlines in `src/geo.js` come from [Natural Earth](https://www.naturalearthdata.com/about/terms-of-use/) and are public domain.

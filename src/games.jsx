@@ -1967,13 +1967,13 @@ function WOPR_HelpModal({ onClose }) {
         {section("THE GLOBE", <>Drag to turn it, pinch or scroll to zoom. Missiles take the short way, which is over the pole.</>)}
         {section("UNITS", <>
           {unit("city", "CITY", "10 a side, 1–3 interceptors each.")}
-          {unit("silo", "SILO", "5–8 a side, 2 missiles. Real 1983 missile bases. Hit one and it can't fire, even that round.")}
-          {unit("sub", "SSBN", "1–3 a side, 2 missiles. Can't be targeted. They patrol the open ocean, closer to the enemy than a silo, so their missiles are the hardest to stop.")}
+          {unit("silo", "SILO", "5–8 a side, 2 missiles. Real 1983 missile bases. Hit one to knock out its missiles, even that round.")}
+          {unit("sub", "SSBN", "1–3 a side, 2 missiles. Safe from strikes. They patrol the open ocean, closer to the enemy than a silo, so their missiles are the hardest to stop.")}
           {unit("bomber", "BOMBER", "2–4 a side, 1 sortie. Real 1983 bases, drawn at random.")}
         </>)}
         {section("EACH ROUND", <>Both sides launch without seeing the other's orders, both assign interceptors, then everything flies. Shots at silos land first, and a silo that is hit loses its missiles. Holding fire is always an option.</>)}
         {section("INTERCEPTS", <>The farther a missile travels, the easier it is to stop: 40% to 80% per interceptor, slightly better from the same region. Stack up to three on one missile. Every missile you launch costs you three interceptors that round.
-          <div style={{ marginTop: 4, color: WOPR_C.amber }}>Bombers can't be intercepted. Air defenses may still stop them, more often on long flights.</div></>)}
+          <div style={{ marginTop: 4, color: WOPR_C.amber }}>Interceptors stop missiles. Air defenses stop some bombers, more often on long flights.</div></>)}
         {section("ENDINGS", <>Lose all ten cities and you lose. Run both arsenals dry and it's a stalemate. Quiet rounds raise DEFCON, and DEFCON 5 is peace.</>)}
         <ActionButton theme={THEMES.wopr} onClick={onClose} style={{ width: "100%" }}>Close</ActionButton>
       </div>
@@ -2350,7 +2350,7 @@ function WOPR({ onBack }) {
               <strong style={{ color: "#fff" }}>{tgt.name}</strong> {!tgt.alive ? "ALREADY DESTROYED" : tgt.pop ? `${tgt.pop}M` : `SILO${waiting ? `, ${wopr_plural(waiting, "MISSILE")} WAITING` : ""}`}
               <span style={{ display: "block", color: WOPR_C.mid }}>from {src.name}</span>
             </span>
-            {l.isBomber ? <span style={{ color: WOPR_C.amber }}>BOMBER, NO INTERCEPT</span> : <>
+            {l.isBomber ? <span style={{ color: WOPR_C.amber }}>BOMBER, AIR DEFENSE ONLY</span> : <>
               <span style={{ color: guards.length ? WOPR_C.hot : WOPR_C.faint, fontWeight: "bold" }}>{Math.round(stop * 100)}%</span>
               {smallButton("−", () => dropIntercept(i), { disabled: !guards.length, aria: `Remove interceptor from missile ${i + 1}` })}
               <span style={{ minWidth: 10, textAlign: "center" }}>{guards.length}</span>
